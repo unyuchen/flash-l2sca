@@ -1,9 +1,10 @@
 """Minimalist, publication-grade English figure generator for `flash-l2sca` README & blog.
 
 Generates clean, single-focus, large-font visuals (PNG @ 300 DPI + vector SVG):
-  1. `fig1_ablation_speedup.(png|svg)`         : Cross-hardware 4-tier throughput & latency callouts.
+  1. `fig1_ablation_speedup.(png|svg)`         : Clean 3-platform 4-tier throughput chart (zero footnotes).
   2. `fig2_accuracy_and_fingerprint.(png|svg)` : 2D Syntactic Contrast across 6 genres (with r=1.0000 parity subtitle).
   3. `fig3_head_child_trees.(png|svg)`         : Collins (1999) Head-Child percolation cards (`to` vs `would`).
+  4. `fig4_component_ablation.(png|svg)`       : Step-by-step GPU optimization waterfall & padding reduction.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ plt.rcParams.update(
 )
 
 
-def style_clean_axes(ax, y_grid_only: bool = False) -> None:
+def style_clean_axes(ax, y_grid_only: bool = False, x_grid_only: bool = False) -> None:
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     ax.spines["left"].set_color("#94a3b8")
@@ -41,13 +42,16 @@ def style_clean_axes(ax, y_grid_only: bool = False) -> None:
     if y_grid_only:
         ax.yaxis.grid(True, linestyle="--", alpha=0.35, color="#cbd5e1")
         ax.xaxis.grid(False)
+    elif x_grid_only:
+        ax.xaxis.grid(True, linestyle="--", alpha=0.35, color="#cbd5e1")
+        ax.yaxis.grid(False)
     else:
         ax.grid(True, linestyle="--", alpha=0.35, color="#cbd5e1")
     ax.set_axisbelow(True)
 
 
 def plot_fig1_speed() -> list[Path]:
-    """Minimalist single-panel Cross-Hardware Throughput Chart."""
+    """Minimalist single-panel Cross-Hardware Throughput Chart (strictly unified config)."""
     speed_files = sorted(RESULTS_DIR.glob("speed_*.json"))
     if not speed_files:
         raise FileNotFoundError("No speed_*.json files found in benchmarks/results/")
@@ -60,30 +64,26 @@ def plot_fig1_speed() -> list[Path]:
             return (0, name)
         if "t4" in name:
             return (1, name)
-        if "a100" in name:
-            return (3, name)
         return (2, name)
 
     reports.sort(key=_hw_order)
 
-    fig, ax = plt.subplots(figsize=(8.4, 4.9), dpi=300)
+    fig, ax = plt.subplots(figsize=(8.2, 4.7), dpi=300)
     fig.patch.set_facecolor("white")
 
     def _en_hw(r: dict) -> str:
         raw = str(r["hardware"]["hardware_name"]).lower()
         if "m5" in raw:
-            return "Apple M5\n(Local MPS)"
+            return "Apple M5\n(Local MPS Laptop)"
         if "tesla t4" in raw:
-            return "Tesla T4\n(Colab Free)"
+            return "NVIDIA Tesla T4\n(Colab Free Tier)"
         if "l4" in raw:
-            return "NVIDIA L4\n(Colab)"
-        if "a100" in raw:
-            return "A100-80GB*\n(Colab Pro)"
+            return "NVIDIA L4\n(Cloud Inference GPU)"
         return str(r["hardware"]["hardware_name"])
 
     hw_labels = [_en_hw(r) for r in reports]
     x = np.arange(len(reports))
-    w = 0.18
+    w = 0.17
 
     tiers = [
         ("Tier 1: Subprocess Cold-Start", "#cbd5e1", lambda r: float(r["tiers"]["tier1_subprocess_cold"]["docs_per_sec"])),
@@ -92,7 +92,7 @@ def plot_fig1_speed() -> list[Path]:
         ("Tier 4: flash-l2sca Hybrid Batch-128", "#10b981", lambda r: float(r["tiers"]["tier4_accel_bucketed_batch64"]["200"]["docs_per_sec"])),
     ]
 
-    max_y = 63.0
+    max_y = 62.0
     for i, (label, color, getter) in enumerate(tiers):
         vals = [getter(r) for r in reports]
         edge = "#059669" if i == 3 else "#94a3b8"
@@ -108,11 +108,22 @@ def plot_fig1_speed() -> list[Path]:
             zorder=3,
         )
 
-        if i == 2:
+        if i == 1:
             for rect, v in zip(bars, vals):
                 ax.text(
                     rect.get_x() + rect.get_width() / 2,
-                    v + 1.0,
+                    v + 0.9,
+                    f"{v:.2f}" if v < 1 else f"{v:.1f}",
+                    ha="center",
+                    va="bottom",
+                    fontsize=8.8,
+                    color="#475569",
+                )
+        elif i == 2:
+            for rect, v in zip(bars, vals):
+                ax.text(
+                    rect.get_x() + rect.get_width() / 2,
+                    v + 0.9,
                     f"{v:.1f}",
                     ha="center",
                     va="bottom",
@@ -129,7 +140,7 @@ def plot_fig1_speed() -> list[Path]:
                     f"{v:.1f} docs/s\n({sec:.2f}s · {sp:.0f}x)",
                     ha="center",
                     va="bottom",
-                    fontsize=9.6,
+                    fontsize=10.0,
                     fontweight="bold",
                     color="#065f46",
                     linespacing=1.25,
@@ -137,7 +148,7 @@ def plot_fig1_speed() -> list[Path]:
 
     style_clean_axes(ax, y_grid_only=True)
     ax.set_xticks(x)
-    ax.set_xticklabels(hw_labels, fontsize=10.5, fontweight="bold")
+    ax.set_xticklabels(hw_labels, fontsize=10.8, fontweight="bold")
     ax.set_ylim(0, max_y)
     ax.set_ylabel("Throughput (documents / sec, higher is better)", fontsize=11.0, fontweight="bold", color="#1e293b", labelpad=8)
 
@@ -160,21 +171,13 @@ def plot_fig1_speed() -> list[Path]:
         y=0.98,
     )
     ax.set_title(
-        "Cold-start baseline: 0.08–0.24 docs/s (14–41 min)  |  Peak accelerator footprint: ~0.4–1.1 GB",
-        fontsize=9.8,
+        "Unified config (pos_bs=1000, batch_size=128)  |  Peak CUDA footprint: 1.13 GB (379 MB tensors on MPS)",
+        fontsize=9.6,
         color="#64748b",
-        pad=52,
-    )
-    fig.text(
-        0.98,
-        0.005,
-        "*A100-80GB measured at pos_bs=128, batch_size=128; M5/T4/L4 use default pos_bs=1000, batch_size=128.",
-        ha="right",
-        fontsize=8.5,
-        color="#64748b",
+        pad=50,
     )
 
-    fig.tight_layout(rect=(0, 0.025, 1, 0.93))
+    fig.tight_layout(rect=(0, 0, 1, 0.93))
     saved: list[Path] = []
     for ext in ("png", "svg"):
         out = RESULTS_DIR / f"fig1_ablation_speedup.{ext}"
@@ -376,7 +379,6 @@ def plot_fig3_head_trees() -> list[Path]:
             zorder=2,
         )
 
-    # Left Card: Non-finite infinitive
     draw_card(ax1, "#fca5a5", "#fffafa")
     ax1.text(0.50, 0.89, "Non-Finite VP: She wanted [to leave]", ha="center", va="center", fontsize=11.2, fontweight="bold", color="#991b1b")
     draw_node(ax1, 0.50, 0.70, 0.54, 0.14, 'VP ("to leave")', "#ffffff", "#475569", bold=True, size=10.5)
@@ -386,7 +388,6 @@ def plot_fig3_head_trees() -> list[Path]:
     draw_edge(ax1, 0.57, 0.62, 0.74, 0.48, color="#94a3b8", lw=1.4)
     draw_node(ax1, 0.50, 0.13, 0.90, 0.12, "[BLOCKED] Head is TO -> Excluded from Clause (C)", "#fecaca", "#dc2626", text_col="#7f1d1d", bold=True, size=9.3)
 
-    # Right Card: Finite modal VP
     draw_card(ax2, "#6ee7b7", "#f6fef9")
     ax2.text(0.50, 0.89, "Finite Modal VP: She [inevitably would leave]", ha="center", va="center", fontsize=11.0, fontweight="bold", color="#065f46")
     draw_node(ax2, 0.50, 0.70, 0.74, 0.14, 'VP ("inevitably would leave")', "#ffffff", "#475569", bold=True, size=10.2)
@@ -408,8 +409,123 @@ def plot_fig3_head_trees() -> list[Path]:
     return saved
 
 
+def plot_fig4_component_waterfall() -> list[Path]:
+    """Minimalist Step-by-Step Optimization Waterfall on Apple M5 (N=200 docs)."""
+    ab_path = RESULTS_DIR / "detailed_ablations.json"
+    ab = json.loads(ab_path.read_text(encoding="utf-8"))
+    wf = ab["systems_ablations"]["waterfall_n200"]
+
+    s0 = float(wf["step0_single_doc_accel"]["wall_sec"])
+    s1 = float(wf["step1_cross_doc_gpu_tok_unsorted_bs32"]["wall_sec"])
+    s2 = float(wf["step2_cpu_bulk_tok_unsorted_bs32"]["wall_sec"])
+    s4 = float(wf["step4_full_flash_l2sca_bs128"]["wall_sec"])
+    steps = [
+        (
+            "1. Naive GPU Loop\n(Single-doc serial)",
+            s0,
+            "#fcd34d",
+            "#d97706",
+            "#92400e",
+            f"{s0:.2f} s  ({200/s0:.1f} docs/s) — GPU starved by 2–3 sentence launches",
+        ),
+        (
+            "2. + Cross-Doc Batch\n(GPU tokenizer, bs=32)",
+            s1,
+            "#93c5fd",
+            "#2563eb",
+            "#1e3a8a",
+            f"{s1:.2f} s  ({200/s1:.1f} docs/s, {s0/s1:.1f}x) — 1.1 MB GPU char-tokenizer burns 5.68 s!",
+        ),
+        (
+            "3. + CPU bulk_process\n(Hybrid tokenizer, bs=32)",
+            s2,
+            "#6ee7b7",
+            "#059669",
+            "#065f46",
+            f"{s2:.2f} s   ({200/s2:.1f} docs/s, {s0/s2:.1f}x) — Tokenization drops 5.68 s -> 0.40 s (14.2x)",
+        ),
+        (
+            "4. + Length-Sorted\n& Pareto bs=128 (Ours)",
+            s4,
+            "#10b981",
+            "#047857",
+            "#064e3b",
+            f"{s4:.2f} s   ({200/s4:.1f} docs/s, {s0/s4:.1f}x) — Cuts <PAD> waste by 84.3% (8,223 -> 1,291)",
+        ),
+    ]
+
+    fig, ax = plt.subplots(figsize=(8.5, 4.1), dpi=300)
+    fig.patch.set_facecolor("white")
+
+    y = np.arange(len(steps))[::-1]
+    labels = [s[0] for s in steps]
+    vals = [s[1] for s in steps]
+    fills = [s[2] for s in steps]
+    edges = [s[3] for s in steps]
+    tcols = [s[4] for s in steps]
+    notes = [s[5] for s in steps]
+
+    bars = ax.barh(y, vals, height=0.54, color=fills, edgecolor=edges, linewidth=1.3, zorder=3)
+
+    for idx, (bar, val, note, tcol) in enumerate(zip(bars, vals, notes, tcols)):
+        if idx == 0:
+            # Put label inside the long top bar so xlim doesn't need to stretch to 150s
+            ax.text(
+                val - 2.0,
+                bar.get_y() + bar.get_height() / 2,
+                note,
+                va="center",
+                ha="right",
+                fontsize=9.6,
+                fontweight="bold",
+                color="#78350f",
+                zorder=4,
+            )
+        else:
+            ax.text(
+                val + 1.8,
+                bar.get_y() + bar.get_height() / 2,
+                note,
+                va="center",
+                ha="left",
+                fontsize=9.6,
+                fontweight="bold" if idx == 3 else "normal",
+                color=tcol,
+                zorder=4,
+            )
+
+    style_clean_axes(ax, x_grid_only=True)
+    ax.set_yticks(y)
+    ax.set_yticklabels(labels, fontsize=10.2, fontweight="bold")
+    ax.set_xlim(0, 92)
+    ax.set_xlabel("End-to-End Wall-Clock Latency for 200 Passages (seconds, lower is better)", fontsize=10.6, fontweight="bold", color="#1e293b", labelpad=8)
+
+    fig.suptitle(
+        "Where Does the Speedup Come From? Step-by-Step Systems Ablation",
+        fontsize=13.5,
+        fontweight="bold",
+        color="#0f172a",
+        y=0.98,
+    )
+    ax.set_title(
+        "Resident Apple M5 (MPS) breakdown (after eliminating 849s subprocess cold-start)  |  0 parse-tree drift",
+        fontsize=9.4,
+        color="#64748b",
+        pad=10,
+    )
+
+    fig.tight_layout(rect=(0, 0, 1, 0.92))
+    saved: list[Path] = []
+    for ext in ("png", "svg"):
+        out = RESULTS_DIR / f"fig4_component_ablation.{ext}"
+        fig.savefig(out, bbox_inches="tight")
+        saved.append(out)
+    plt.close(fig)
+    return saved
+
+
 def main() -> int:
-    for fn in (plot_fig1_speed, plot_fig2_genre_contrast, plot_fig3_head_trees):
+    for fn in (plot_fig1_speed, plot_fig2_genre_contrast, plot_fig3_head_trees, plot_fig4_component_waterfall):
         for p in fn():
             print(f"Generated English figure: {p}")
     return 0

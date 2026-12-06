@@ -21,7 +21,7 @@ from .schema import (
 from .scorer import StructuredSyntaxScorer
 from .tree_ops import RichNode, parse_bracketed_tree, wrap_stanza_tree
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 _DEFAULT_ANALYZER: FlashL2SCA | None = None
 

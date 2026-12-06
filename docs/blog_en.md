@@ -6,16 +6,23 @@ Whenever we evaluate LLM generation style, train controllable text rewriting mod
 
 The linguistic design of L2SCA has aged remarkably well. Its execution model has not.
 
-Drop the classic L2SCA pipeline into a modern Python or PyTorch evaluation loop, and every single passage spawns a fresh subprocess, boots a legacy 2003 Java **Stanford Parser** and 2006 **Stanford Tregex** JVM, and round-trips intermediate trees through `/tmp` files on disk. It feels like putting a coal-fired steam locomotive onto high-speed GPU rails: the hardware underneath can comfortably cruise at 50 passages per second, yet the pipeline pulls the emergency brake at every station to cold-boot a JVM. Scoring 200 short multi-sentence passages can take anywhere from **14 to 41 minutes**.
+Drop the classic L2SCA pipeline into a modern Python or PyTorch evaluation loop, and every single passage spawns a fresh subprocess, boots a legacy 2003 Java **Stanford Parser** and 2006 **Stanford Tregex** JVM, and round-trips intermediate trees through `/tmp` files on disk. It feels like putting a coal-fired steam locomotive onto high-speed GPU rails: the hardware underneath can comfortably cruise at 50 passages per second, yet the pipeline pulls the emergency brake at every station to cold-boot a JVM. Scoring 200 short multi-sentence passages takes **14 to 41 minutes**.
 
 Of course, the community noticed this pain point years ago—most notably **`NeoSCA`**, an impressive modernization effort. Yet when wiring syntactic scoring into headless Linux GPU clusters and clean Mac environments, two practical friction points remain:
 
 1. **PyPI still requires a JVM.** Running `pip install neosca` today installs `0.0.55`, which still relies on `JPype1` to spin up a Java Virtual Machine—failing immediately on Java-free containers or fresh laptops.
 2. **GitHub pivoted to a GPLv3 desktop GUI.** Newer repository builds replace Java with Stanford Stanza, but adopt a copyleft `GPLv3` license and couple `PyQt5` into core utility modules—meaning a plain `import` on a headless Linux GPU node crashes looking for display libraries.
 
-To close that gap cleanly, I built **`flash-l2sca`**: a clean-room, **MIT-licensed** pure-Python micro-kernel (~500 lines of core code) powered solely by `torch` and **Stanford Stanza**. With **zero Java, zero temporary files, and ~390 MB of resident model weights**, it compresses 200-passage scoring from tens of minutes down to **~4 seconds** (**3.95 s** on an NVIDIA A100-80GB, **4.00 s** on an L4, **4.61 s** on an Apple M5 laptop, and **4.75 s** on a free Google Colab T4).
+| Toolkit | License | Runtime Dependencies | Headless Server Ready? | GPU / MPS Batched? | 200-Passage Latency |
+| :--- | :---: | :--- | :---: | :---: | :---: |
+| **Original L2SCA** *(Lu, 2010)* | GPL | Java JVM + 2003 Parser + Tregex + `/tmp` I/O | Requires JDK | No *(CPU single-doc)* | ~14–41 min |
+| **`neosca` PyPI** *(`0.0.55`)* | GPLv3 | Python + `JPype1` + Java JVM | Fails without JDK | No *(JVM single-doc)* | ~1.5–7.5 min |
+| **`neosca` GitHub** *(`v0.1+`)* | GPLv3 | Stanza + `PyQt5` GUI modules | Fails without X11/Qt | Single-doc only | ~31–84 s |
+| **`flash-l2sca` (Ours)** | **MIT** | **Pure Python (`torch` + `stanza` only)** | **Yes (Zero Java / Zero GUI)** | **Yes (Hybrid + Bucketed)** | **4.00–4.75 s (`42–50/s`)** |
 
-Before diving into the tree predicates and GPU profiling surprises, here is the entire batch API:
+To close that gap cleanly, I built **`flash-l2sca`**: a clean-room, **MIT-licensed** pure-Python micro-kernel (~500 lines of core code) powered solely by `torch` and **Stanford Stanza**. With **zero Java, zero temporary files, and ~390 MB of resident model weights**, it compresses 200-passage scoring into **~4 seconds**—**4.00 s** on a cloud NVIDIA L4, **4.61 s** on an Apple M5 laptop, and **4.75 s** on a free Google Colab T4.
+
+Before diving into the linguistic ablations and GPU profiling surprises, here is the entire batch API:
 
 ```python
 from flash_l2sca import FlashL2SCA
@@ -56,7 +63,7 @@ To see how sharply Lu's 14 indices separate writing styles in practice, we bench
 
 ---
 
-## 3. Under the Hood: Turning Cryptic Tregex into Composable Python Predicates
+## 3. Under the Hood: Turning Cryptic Tregex into Composable Python Predicates (and Why Naive Rules Fail)
 
 Legacy L2SCA shells out to Java because Lu (2010) specified all structural definitions as **Penn Treebank Tregex** patterns—compact tree regular expressions such as:
 
@@ -65,7 +72,7 @@ T1 : S|SBARQ|SINV|SQ > ROOT | [$-- S|SBARQ|SINV|SQ !>> SBAR|VP]
 C1 : S|SINV|SQ [> ROOT <, (VP <# VB) | <# MD|VBZ|VBP|VBD | < (VP [<# MD|VBP|VBZ|VBD | < CC < (VP <# MD|VBP|VBZ|VBD)])]
 ```
 
-Re-implementing these rules in zero-dependency Python does not require writing a heavyweight Tregex parser-compiler. Stripped of notation, every operator is simply asking a structural question about **parentage, sibling order, or phrase headship** over a constituency tree. Three lightweight building blocks handle all 12 sub-patterns cleanly:
+Re-implementing these rules in zero-dependency Python does not require writing a heavyweight Tregex parser-compiler. Stripped of notation, every operator is simply asking a structural question about **parentage, sibling order, or phrase headship** over a constituency tree. Three lightweight building blocks handle all 12 sub-patterns at **`23,693 trees/sec` (`42.2 µs/tree`)** in pure Python:
 
 ### Step 1: `O(N)` Parent & Left-Sister Indexing (`tree_ops.py`)
 
@@ -75,11 +82,11 @@ Stanza's raw `ParseTree` nodes are strictly top-down: a node knows its `.childre
 - **Left sister (`$--`)**: slice `node.parent.children[:node.child_idx]` to spot coordinated sibling clauses (`S`) to the left.
 - **Ancestor chain (`>>` and `!>>`)**: walk `cur = cur.parent` up to `ROOT`.
 
-Why does the negated ancestor check `!>> SBAR|VP` in `T1` matter so much? Consider embedded clause coordination:
+Why does the negated ancestor check `!>> SBAR|VP` in `T1` matter? Consider embedded clause coordination:
 
 > `"She said that [I went home, and I slept]."`
 
-Looking only sideways, `"I slept"` has a left-sister `S` (`"I went home"`), tempting a naive rule to count a second independent T-unit (`T = 2`). Walking two levels up `.parent` reveals an enclosing `SBAR` (`that ...`): both conjoined clauses live inside the matrix verb `said`, so `!>> SBAR|VP` cleanly rejects the embedded conjunct and preserves `T = 1`.
+Looking only sideways, `"I slept"` has a left-sister `S` (`"I went home"`), tempting a naive rule to count a second independent T-unit (`T = 2`). Walking two levels up `.parent` reveals an enclosing `SBAR` (`that ...`): both conjoined clauses live inside `said`, so `!>> SBAR|VP` rejects the embedded conjunct and preserves `T = 1`.
 
 ### Step 2: Collins (1999) Head Percolation for `<#` (`head_rules.py`)
 
@@ -87,18 +94,14 @@ The subtlest operator in Lu's specification is **`<#`** (*immediate head child*)
 
 ![Collins (1999) Head-Child Percolation: Infinitive 'to' vs. Modal 'would'](../benchmarks/results/fig3_head_child_trees.png)
 
-Following **Michael Collins's (1999)** Penn Treebank head-finding priority table for `VP`:
-
-> **`TO` > `VBD` > `VBN` > `MD` > `VBZ` > `VB` > `VBG` > `VBP` > `VP` > ...**
-
-A six-line priority scan in `head_rules.py` resolves every case deterministically:
+Following **Michael Collins's (1999)** Penn Treebank head-finding priority table for `VP` (**`TO` > `VBD` > `VBN` > `MD` > `VBZ` > `VB` > `VBG` > `VBP` > `VP`**), a six-line scan in `head_rules.py` resolves every case deterministically:
 
 1. In `"to leave"`, **`TO`** holds Priority #1 and becomes the immediate head child—blocking infinitival phrases from inflating finite clause counts (`C`).
-2. In `"inevitably would leave"`, the leading `ADVP` is not in the head priority list and is skipped; modal **`MD` (`would`)** wins headship and registers a finite clause (`C`).
+2. In `"inevitably would leave"`, the leading `ADVP` is skipped; modal **`MD` (`would`)** wins headship and registers a finite clause (`C`).
 
-### Step 3: Composable Rules & Exact Structural Parity (`rules_lu2010.py`)
+### Step 3: Linguistic Rule Ablation — Proving Every Constraint Matters
 
-With `tree_ops.py` and `head_rules.py` in place, the daunting `T1` Tregex expression translates almost word-for-word into 7 lines of readable Python:
+With `tree_ops.py` and `head_rules.py` in place, `T1` translates into 7 lines of readable Python:
 
 ```python
 def match_T1(node: RichNode) -> bool:
@@ -110,47 +113,49 @@ def match_T1(node: RichNode) -> bool:
     return has_left_sister_label(node, _TUNIT_SET) and not has_ancestor_label(node, _SBAR_VP_SET)
 ```
 
-Auditing every rule character-by-character also preserves non-obvious linguistic details from Lu (2010)—for instance, stacked auxiliaries like `"She has been studying"` nest three `VP` layers deep, yet `VP1` specifies `VP > S|SINV|SQ` (parent must be a clause, not another `VP`), counting **1 `VP`** rather than 3.
+A natural question from any skeptical NLP engineer is: *"Could I get 99% of the way there with a simpler script that just counts `(S`, `(VP`, and modified `(NP` tags?"* We explicitly ablated three subtle linguistic constraints across our 60-passage benchmark (**164 sentences, 2,428 words, 840 index pairs** against reference Stanford Tregex):
 
-Across all **60 multi-genre benchmark passages (164 sentences, 2,428 words, 840 index pairs)**—including subject-auxiliary inversions, imperatives, root fragments, and gerund subjects—`flash-l2sca` matches the reference Stanford Tregex searcher with **`0` sub-pattern discrepancies**, achieving **`Pearson r = 1.0000`**, **`Spearman ρ = 1.0000`**, and **`MAE = 0.000000`** across all 14 indices.
+| Rule Implementation Variant | Miscounted Sentences (`/ 164`) | Sentence Error Rate | Distorted Index | Mean Score (Pred vs. Gold) | Index MAE |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Full `flash-l2sca` (`42.2 µs/tree`)** | **`0 / 164`** | **`0.00%`** | **None (`r = 1.0000`)** | **Exact parity on all 14 indices** | **`0.0000`** |
+| *w/o* Collins (1999) `<#` Head Rule (`C1`) | `33 / 164` | **`20.12%`** | `C/T` *(infinitives `to V` leaked)* | `1.875` vs. `1.615` *(+16.1%)* | `0.2597` |
+| *w/o* Clause-Parented Guard `VP > S\|SINV\|SQ` (`VP1`) | `44 / 164` | **`26.83%`** | `VP/T` *(stacked auxiliaries `3×`)* | `2.284` vs. `1.891` *(+20.8%)* | `0.3928` |
+| *w/o* Maximal-NP Guard `NP !> NP` (`CN1`) | `49 / 164` | **`29.88%`** | `CN/T` *(nested NPs double-counted)* | `2.518` vs. `2.064` *(+22.0%)* | `0.4650` |
+
+Dropping any single linguistic guard corrupts **20% to 30% of sentences** in real multi-genre English. Full `flash-l2sca` achieves **`0` discrepancies (`Pearson r = 1.0000`, `Spearman ρ = 1.0000`, `MAE = 0.000000`)**.
 
 ---
 
-## 4. Systems Profiling: Getting from 41 Minutes to 4 Seconds
+## 4. Systems Ablation: Dissecting the 41-Minute-to-4-Second Speedup
 
-Once tree matching is in native Python, all 12 rules combined take just **0.038 seconds** across 200 passages—less than **0.8%** of total runtime. Over **93%** of the compute lives inside Stanza's neural POS and constituency parsers.
+Because all 12 Python tree predicates run in **0.038 seconds** across 200 passages (`<0.8%` of wall time), over **93%** of end-to-end runtime lives inside Stanza's neural POS and constituency parsers.
 
-To make GPU acceleration genuinely fast rather than performative, we ran a **4-tier systems ablation** (`N = 200` passages, 552 sentences) and uncovered two counter-intuitive bottlenecks:
+Rather than treating our fast path as a black box, we ran an **additive component ablation** on `N = 200` passages (`548` non-empty sentences, `9,205` tokens) to isolate exactly where every speedup comes from:
 
-### Bottleneck 1: Naive Single-Document `.to("mps")` / `.to("cuda")` Barely Moves the Needle
+![Where Does the Speedup Come From? Step-by-Step Systems Ablation](../benchmarks/results/fig4_component_ablation.png)
 
-A common PyTorch habit is moving a pipeline onto the GPU and iterating `for text in texts:` one document at a time. On an **Apple M5**, single-document CPU execution (Tier 2) takes **86.26 s (`2.32 docs/s`)**, while single-document M5 GPU execution (Tier 3) takes **83.97 s (`2.38 docs/s`)**—virtually zero speedup (and on small `N = 10` batches, GPU is actually *slower* than CPU). Two or three sentences per call starve the accelerator in kernel-launch overhead.
+1. **Why Naive Single-Document `.to("mps")` / `.to("cuda")` Stalls (`83.97 s`)**: Calling `pipeline(text)` in a `for` loop on an Apple M5 GPU (`83.97 s`, `2.38 docs/s`) barely beats the M5 CPU (`86.26 s`, `2.32 docs/s`)—and is *slower* than CPU at `N = 10`. Two or three sentences per document starve the GPU in kernel-launch overhead.
+2. **Exposing the `1.1 MB` GPU Tokenizer Bottleneck (`12.99 s -> 6.95 s`)**: Simply batching `pos + constituency` across documents cuts M5 latency to `12.99 s`, yet stage-level profiling caught Stanza's tiny **`1.1 MB` character-level `tokenize + mwt` network burning `5.68 s` (`44%` of total time!)** when looped on GPU. Offloading tokenization to CPU `bulk_process(texts)` slashes tokenization from **`5.68 s` down to `0.40 s` (`14.2×` faster)**, nearly doubling overall throughput (`28.8 docs/s`).
+3. **Global Word-Length Bucketing Eliminates `84.3%` of `<PAD>` Waste (`0` Parse Drift)**: Flattening all sentences across documents with `(doc_idx, sent_idx)` handles and sorting globally by token count before batching slashes rectangular tensor padding without altering a single parse tree (`0 / 548` sentence diffs vs. unsorted execution):
+   - On our 200-passage multi-genre benchmark at `batch_size = 128`, unsorted batches waste **`47.2%` of all tensor positions on `<PAD>` zeros (`8,223` pad tokens vs. `9,205` real tokens)**; global length sorting cuts `<PAD>` tokens by **`84.3%` (`8,223 -> 1,291`, down to `12.3%` slot fraction)**.
+   - On high-variance mixed workloads (alternating 5-word conversational turns and 50-word academic sentences at `bs = 64`), length sorting drops `<PAD>` waste from **`44.1%` down to `3.1%` (`96.0%` pad elimination)**.
+4. **Why `batch_size = 128` Is the Cross-Platform Pareto Knee (`4.00–4.75 s`)**: Sweeping `bs = 16 -> 32 -> 64 -> 128 -> 256 -> 512` shows throughput rising steeply up to **`bs = 128`** (`22.0 -> 31.6 -> 40.3 -> 44.5 docs/s` on M5; `33.9 -> 43.2 docs/s` on T4; `48.6 -> 51.3 docs/s` on L4), whereas pushing to `bs = 512` inflates M5 driver memory by **`+46%` (`2.31 GB -> 3.37 GB`)** while throughput actually *regresses* (`43.1 docs/s` on M5, `39.3 docs/s` on T4).
 
-### Bottleneck 2: A `1.1 MB` Character Tokenizer Was Quietly Burning `8.29 s` on GPU
+Evaluated under the exact unified default (`pos_batch_size=1000`, `batch_size=128`) across three representative tiers of accessible hardware—a **personal laptop (`Apple M5`)**, a **zero-cost cloud GPU (`Colab Free Tesla T4`)**, and a **modern cloud inference GPU (`NVIDIA L4`)**—all three converge cleanly into the **4-second regime**:
 
-Our first cross-document GPU batch pass on M5 plateaued at **18.4 s**. Stage-level profiling exposed the culprit: Stanza's character-level `tokenize + mwt` network weighs just **`1.1 MB`**, yet running it sequentially on GPU burned **`8.29 s`**—nearly half the entire runtime!
-
-That profile led directly to the three-stage hybrid scheduler in `engine.py`:
-
-1. **CPU `bulk_process` Tokenization (`8.29 s -> 0.70 s`)**: Keep the tiny `1.1 MB` tokenizer on CPU and segment all 200 documents in one `bulk_process(texts)` call—cutting tokenization latency by nearly **12×**.
-2. **Cross-Document Flattening + Global Length Bucketing**: Flatten all ~552 sentences across the 200 passages into a single pool tagged with `(doc_idx, sent_idx)` handles, **sort globally by token count**, and reassemble in original order afterward. Grouping 5-word sentences with 5-word sentences and 50-word sentences with 50-word sentences eliminates padding waste while producing **100% character-identical parse trees** to single-document execution.
-3. **Decoupled Pareto Batch Sizes (`pos_batch_size=1000`, `batch_size=128`)**: Feed POS tagging in wide batches and constituency parsing at `batch_size=128`, saturating tensor cores while keeping peak VRAM compact.
-
-Evaluated across **Apple M5**, **Colab Free Tesla T4**, **Colab NVIDIA L4**, and **Colab Pro NVIDIA A100-80GB**, all four accelerators converge into the **4-second regime**:
-
-| Execution Tier (`N = 200` Passages) | Apple M5 (Local MPS) | NVIDIA Tesla T4 (Colab Free) | NVIDIA L4 (Colab) | NVIDIA A100-80GB* (Colab Pro) |
-| :--- | :---: | :---: | :---: | :---: |
-| **Tier 1: Subprocess Cold-Start** | 849.31 s *(14.2 min)* | 2,468.32 s *(41.1 min)* | 1,852.82 s *(30.9 min)* | 1,827.33 s *(30.5 min)* |
-| **Tier 2: CPU Resident (Single-Doc)** | 86.26 s · `2.32/s` (9.8×) | 449.82 s · `0.45/s` (5.5×) | 100.48 s · `1.99/s` (18.4×) | 109.02 s · `1.83/s` (16.8×) |
-| **Tier 3: GPU/MPS Resident (Single-Doc)** | 83.97 s · `2.38/s` (10.1×) | 43.64 s · `4.58/s` (56.6×) | 31.35 s · `6.38/s` (59.1×) | 31.45 s · `6.36/s` (58.1×) |
-| **Tier 4: Hybrid + Batch-128 (Ours)** | **4.61 s · `43.4/s` (184×)** | **4.75 s · `42.1/s` (519×)** | **4.00 s · `50.0/s` (463×)** | **3.95 s · `50.6/s` (463×)** |
-| **Accelerator Memory Footprint** | 379 MB tensors *(2.3 GB pool)* | **1,132 MB peak** *(7.6% of T4)* | **1,132 MB peak** *(5.0% of L4)* | **645 MB*** *(recorded @ `bs=64`, 0.8%)* |
+| Execution Tier (`N = 200` Passages) | Apple M5 (Local MPS Laptop) | NVIDIA Tesla T4 (Colab Free) | NVIDIA L4 (Cloud GPU) |
+| :--- | :---: | :---: | :---: |
+| **Tier 1: Subprocess Cold-Start** | 849.31 s *(14.2 min)* | 2,468.32 s *(41.1 min)* | 1,852.82 s *(30.9 min)* |
+| **Tier 2: CPU Resident (Single-Doc)** | 86.26 s · `2.32/s` (9.8×) | 449.82 s · `0.45/s` (5.5×) | 100.48 s · `1.99/s` (18.4×) |
+| **Tier 3: GPU/MPS Resident (Single-Doc)** | 83.97 s · `2.38/s` (10.1×) | 43.64 s · `4.58/s` (56.6×) | 31.35 s · `6.38/s` (59.1×) |
+| **Tier 4: Hybrid + Batch-128 (Ours)** | **4.61 s · `43.4/s` (184×)** | **4.75 s · `42.1/s` (519×)** | **4.00 s · `50.0/s` (463×)** |
+| **Accelerator Memory Footprint** | 379 MB tensors *(2.31 GB pool)* | **1,132 MB peak** *(7.6% of T4)* | **1,132 MB peak** *(5.0% of L4)* |
 
 ![From 41 Minutes to 4 Seconds: 200-Document Parsing Throughput](../benchmarks/results/fig1_ablation_speedup.png)
 
 > **Two Candid Engineering & Methodological Notes**
 > 1. **Why does Colab Free T4 show a `519×` relative speedup while Apple M5 shows `184×`?**  
->    Colab's free tier pairs a T4 GPU with a modest 2-core cloud Xeon vCPU (`0.45 docs/s` in Tier 2) and slower container disk I/O (`12.3 s/doc` cold start), whereas the Apple M5 has blistering local single-core CPU performance (`2.32 docs/s`). Even stripped of subprocess overhead and measured strictly against resident CPU (Tier 2), length-bucketed batching is **`18.7×` faster on M5** and **`94.7×` faster on T4**—while peaking at **`~1.1 GB` of CUDA memory**, small enough to co-reside alongside a 7B/8B LLM on a single free 15 GB T4 as an online RL or style-control reward scorer.
+>    Colab's free tier pairs a T4 GPU with a modest 2-core cloud Xeon vCPU (`0.45 docs/s` in Tier 2) and slower container disk I/O (`12.3 s/doc` cold start), whereas the Apple M5 has blistering local single-core CPU performance (`2.32 docs/s`). Stripped of subprocess overhead and measured strictly against resident CPU (Tier 2), length-bucketed batching is **`18.7×` faster on M5**, **`25.1×` faster on L4**, and **`94.6×` faster on T4**—while peaking at **`1.13 GB` of CUDA memory**, small enough to co-reside alongside a 7B/8B LLM on a single free 15 GB T4 as an online RL or style-control reward scorer.
 > 2. **Tree-Query Equivalence vs. Parser Generation:**  
 >    Given identical Penn Treebank constituency trees, `flash-l2sca` is **100% mathematically equivalent** to Stanford Tregex. End-to-end on raw prose, `flash-l2sca` uses Stanza's neural constituency parser (`ptb3-revised_charlm`; Qi et al., 2020) rather than the 2003 Java PCFG parser (Klein & Manning, 2003) bundled in legacy L2SCA. Because neural parsing resolves long-range prepositional and clausal attachments more accurately, studies should hold **one parser version fixed across all experimental conditions** rather than comparing legacy Java PCFG scores directly against neural Stanza scores.
 
@@ -158,9 +163,10 @@ Evaluated across **Apple M5**, **Colab Free Tesla T4**, **Colab NVIDIA L4**, and
 
 ## 5. Try It Out & Citation
 
-All source code, 11 golden-tree unit tests, the 60-passage multi-genre evaluation corpus, a **self-contained 1-click Google Colab benchmark notebook**, and an interactive **Gradio Web App** are open-sourced under the MIT License:
+`flash-l2sca` is live on PyPI and open-sourced under the MIT License—complete with 11 golden-tree unit tests, the 60-passage multi-genre evaluation corpus, reproducible ablation scripts, a **1-click Google Colab benchmark notebook**, and an interactive **Gradio Web App**:
 
 - **GitHub Repository**: `https://github.com/unyuchen/flash-l2sca`
+- **PyPI Package**: `https://pypi.org/project/flash-l2sca/`
 - **Zero-Code CLI to CSV** (ideal for corpus & SLA workflows):
   ```bash
   pip install flash-l2sca
