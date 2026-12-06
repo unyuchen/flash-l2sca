@@ -8,7 +8,7 @@ Large language models have long since become an unavoidable topic across compute
 
 On the engineering side, however, this metric suite has gone through three generations of architecture, and the first two still struggle to fit into modern deep learning pipelines.
 
-- **Gen 1: Legacy "Python Messenger + Java Subprocess" Architecture (Lu, 2010).** Although the outermost layer of original L2SCA is a legacy Python script, it computes no syntax itself and acts purely as a messenger—for every single text, it spawns a background subprocess, wakes up the legacy 2003 Java **Stanford Parser** and 2006 **Tregex**, and chugs through reading and writing `/tmp` temporary files. It looks like placing a coal-fired steam locomotive onto high-speed rails: the GPU tracks underneath can easily hit 300 km/h, yet at every single stop you have to pull the brake, light the fire, and shovel coal into the firebox, restarting the JVM each time. **By the time two hundred texts finish running, tomorrow's sun has already come up.**
+- **Gen 1: Legacy "Python Messenger + Java Subprocess" Architecture (Lu, 2010).** Although the outermost layer of original L2SCA is a legacy Python script, it computes no syntax itself. For every single text, it spawns a background subprocess, wakes up the legacy 2003 Java **Stanford Parser** and 2006 **Tregex**, and chugs through reading and writing `/tmp` temporary files. It looks like placing a coal-fired steam locomotive onto high-speed rails: the GPU tracks underneath can easily hit 300 km/h, yet at every single stop you have to pull the brake, light the fire, and shovel coal into the firebox, restarting the JVM each time. **By the time two hundred texts finish running, tomorrow's sun has already come up.**
 - **Gen 2: Community Transitional Ports (`NeoSCA`).** Everyone has suffered through configuring Java environments long enough, and the community already has an excellent open-source project, **`NeoSCA`**, that undertook a modernization effort. When applied to deep learning and remote compute servers, however, two areas still call for improvement:
   1. **Outdated dependencies on PyPI.** Typing `pip install neosca` today installs the latest release (`0.0.55`), which still relies on `JPype1` under the hood to summon a Java Virtual Machine inside Python—throwing immediate red-text errors on Java-free servers or fresh Macs while remaining single-document serial.
   2. **A desktop-centric pivot on GitHub.** Although newer repository builds dropped Java in favor of Stanza, they pivoted toward a standalone desktop software route—adopting the copyleft `GPLv3` license and coupling the `PyQt5` GUI library into low-level modules. On a headless remote command-line Linux GPU server with no display or desktop GUI attached, a simple `import` crashes and exits because display window libraries cannot be found.
@@ -182,13 +182,13 @@ Under **strictly unified default parameters (`pos_batch_size=1000, batch_size=12
 
 ---
 
-## 5. Engineering Guardrails: 46 Automated "Examiner Functions" and 93.8% Code Coverage
+## 5. Engineering Guardrails: 46 Automated "Examiner Functions"
 
-The biggest risk in building fast research software is silently skewing numerical outputs while chasing speed—or crashing mid-run on messy real-world text. Rather than relying on pasting a few sentences by hand to eyeball whether the script crashes, we built a suite of **46 automated `pytest` unit and regression tests ("examiner functions")** under `tests/`, exercising **`93.8%` of executable statements** across the core package (including **`99.0%`** on `rules_lu2010.py`, **`97.2%`** on `cli.py`, and **`100%`** on `scorer.py`).
+One thing is feared most when building research tools: silently skewing results while chasing speed, or crashing on the spot when encountering bizarre text. To ensure correctness, we wrote **46 automated unit tests—namely, "examiner functions"**—under the `tests/` directory, empirically covering **`93.8%` of executable statements** in the core codebase. Specifically, statement coverage reaches **`99.0%`** on the grammar-rule module `rules_lu2010.py`, **`97.2%`** on the CLI `cli.py`, and **`100%`** on the structured scorer.
 
 Every time we touch the codebase and run `pytest`, all 46 examiners run in seconds and verify exact ground-truth answers. Here are two concrete examples directly from the test suite:
 
-**Examiner 1: Linguistic Anti-Trap Guard (preventing `and` inside an object clause from inflating T-units)**
+**Examiner 1: Linguistic Anti-Trap Guard, preventing `and` inside an object clause from being misclassified as an independent backbone**
 
 ```python
 def test_embedded_coordination_inside_sbar_guard_t1():
@@ -227,9 +227,9 @@ Beyond these, the 46 examiners also lock down **Oxford-comma phrase coordination
 
 ---
 
-## 6. Quick-Start Guide & Academic Citation Etiquette
+## 6. One-Click Deployment Guide & Academic Citation
 
-`flash-l2sca` is now officially live on PyPI and open-sourced under the MIT License—including full source code, 46 automated unit & regression tests (`93.8%` statement coverage), the 60-passage multi-genre benchmark corpus, reproducible ablation scripts, **a single-file zero-setup Google Colab speed-test notebook**, and **an interactive Gradio web app**.
+`flash-l2sca` is now officially live on PyPI and open-sourced under the MIT License—including full source code, 46 automated unit tests, the 60-passage multi-genre benchmark corpus, reproducible ablation scripts, **a single-file zero-setup Google Colab speed-test notebook**, and **an interactive Gradio web app**.
 
 - **GitHub Repository**: `https://github.com/unyuchen/flash-l2sca`
 - **Official PyPI Page**: `https://pypi.org/project/flash-l2sca/`

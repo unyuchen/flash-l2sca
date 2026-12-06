@@ -2,6 +2,7 @@
 
 **Zero-Java, GPU/MPS-Batched Python Implementation of Lu (2010)'s Syntactic Complexity Analyzer Powered by Stanford Stanza**
 
+[![Tests](https://github.com/unyuchen/flash-l2sca/actions/workflows/ci.yml/badge.svg)](https://github.com/unyuchen/flash-l2sca/actions/workflows/ci.yml)
 [![PyPI version](https://img.shields.io/pypi/v/flash-l2sca.svg)](https://pypi.org/project/flash-l2sca/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](https://github.com/unyuchen/flash-l2sca/blob/main/LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://github.com/unyuchen/flash-l2sca/blob/main/pyproject.toml)
@@ -44,12 +45,12 @@ Designed for **in-memory batch evaluation** in LLM style analysis, RLHF / prefer
 pip install flash-l2sca
 ```
 
-Or install from source in editable mode (with optional benchmark & Gradio demo extras):
+Or install from source in editable mode (with optional test, benchmark, and Gradio demo extras):
 
 ```bash
 git clone https://github.com/unyuchen/flash-l2sca.git
 cd flash-l2sca
-pip install -e ".[dev,demo]"
+pip install -e ".[dev,bench,demo]"
 ```
 
 *(On first run, `FlashL2SCA(auto_download=True)` automatically downloads Stanza's English `tokenize`, `pos`, and `constituency` models if not already cached.)*
@@ -188,6 +189,19 @@ All three representative platforms—personal laptop (`Apple M5`), zero-cost clo
 
 > **Methodological Note (Tree-Query Equivalence vs. Parser Generation)**:  
 > Given identical Penn Treebank constituency trees, `flash-l2sca` produces mathematically identical counts to Stanford Tregex. End-to-end on raw text, `flash-l2sca` parses sentences with **Stanford Stanza's modern neural constituency parser** (`ptb3-revised_charlm`; Qi et al., 2020) rather than the 2003 Java PCFG parser (Klein & Manning, 2003) bundled in legacy L2SCA. Researchers should keep a **single parser implementation fixed across all experimental conditions** within a study rather than mixing legacy Java PCFG scores with Stanza neural scores.
+
+---
+
+## Automated Testing & Contributing
+
+`flash-l2sca` ships with **46 automated `pytest` unit and regression tests** (~94% statement coverage across `src/flash_l2sca/`) continuously verified on Linux (Python 3.10–3.12), macOS, and Windows via GitHub Actions:
+
+```bash
+pip install -e ".[dev]"
+pytest --cov=flash_l2sca --cov-report=term-missing
+```
+
+Bug reports, linguistic edge cases, and pull requests are welcome—please see [CONTRIBUTING.md](https://github.com/unyuchen/flash-l2sca/blob/main/CONTRIBUTING.md) for development guidelines.
 
 ---
 

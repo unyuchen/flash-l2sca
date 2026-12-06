@@ -160,6 +160,8 @@ class FlashL2SCA:
             pipeline_kwargs["download_method"] = None
 
         self.pipeline = stanza.Pipeline(**pipeline_kwargs)
+        if self.model_dir is None:
+            self.model_dir = resolve_model_dir(None)
         self._cpu_tok_pipeline: stanza.Pipeline | None = None
         self._no_ssplit_tokenizer: stanza.Pipeline | None = None
 
@@ -184,6 +186,7 @@ class FlashL2SCA:
             }
             if self.model_dir is not None:
                 kwargs["dir"] = self.model_dir
+            if _has_cached_en_models(self.model_dir):
                 kwargs["download_method"] = None
             self._cpu_tok_pipeline = stanza.Pipeline(**kwargs)
         return self._cpu_tok_pipeline
@@ -200,6 +203,7 @@ class FlashL2SCA:
             }
             if self.model_dir is not None:
                 kwargs["dir"] = self.model_dir
+            if _has_cached_en_models(self.model_dir):
                 kwargs["download_method"] = None
             self._no_ssplit_tokenizer = stanza.Pipeline(**kwargs)
         return self._no_ssplit_tokenizer
