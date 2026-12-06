@@ -101,7 +101,8 @@ results = sca.analyze_sentences_batch(docs_sentences)
 # Single string -> JSON
 flash-l2sca --text "Although it rained heavily, the students arrived on time."
 
-# Batch JSONL / TXT files -> CSV table
+# Entire directory of `.txt` essays or `.jsonl` files -> CSV table
+flash-l2sca ./essays_folder/ --format csv -o scores.csv
 flash-l2sca benchmarks/data/public_eval_corpus.jsonl --format csv -o scores.csv
 ```
 

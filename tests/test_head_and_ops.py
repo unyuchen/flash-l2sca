@@ -50,6 +50,51 @@ def test_collins_coordination_head_fix():
     assert coord_np.head_child.child_idx == 0
 
 
+def test_collins_oxford_comma_coordination_fix():
+    # Right-headed ADVP with Oxford comma: `(ADVP (RB quickly) (, ,) (CC and) (RB quietly))`
+    # `right` scan picks index 3 (`quietly`), immediately preceded by `CC`; skipping `(, ,)` yields index 0 (`quickly`)!
+    advp = parse_bracketed_tree("(ADVP (RB quickly) (, ,) (CC and) (RB quietly))")
+    assert advp.head_child is not None
+    assert advp.head_child.child_idx == 0
+    assert advp.head_child.children[0].label == "quickly"
+
+
+def test_collins_all_four_scan_directions_and_fallbacks():
+    # 1. `right`: PP scans right-to-left for IN/TO
+    pp = parse_bracketed_tree("(PP (ADVP (RB right)) (IN into) (NP (DT the) (NN room)))")
+    assert pp.head_child is not None and pp.head_child.label == "IN"
+
+    # 2. `rightdis`: NP scans right-to-left returning rightmost NN/NNP/NNS
+    compound_np = parse_bracketed_tree("(NP (DT the) (NN machine) (NN learning) (NNS models))")
+    assert compound_np.head_child is not None and compound_np.head_child.label == "NNS"
+
+    # 3. `NP` fallback to `("right", "CD")` and `("rightdis", "JJ", ...)`
+    num_np = parse_bracketed_tree("(NP (DT the) (CD three))")
+    assert num_np.head_child is not None and num_np.head_child.label == "CD"
+    adj_np = parse_bracketed_tree("(NP (DT the) (JJ bold))")
+    assert adj_np.head_child is not None and adj_np.head_child.label == "JJ"
+
+    # 4. `@` binarized category stripping & unknown category fallback & leaf returning None
+    bin_vp = parse_bracketed_tree("(@VP (MD can) (VP (VB fly)))")
+    assert bin_vp.head_child is not None and bin_vp.head_child.label == "MD"
+    unk = parse_bracketed_tree("(CUSTOMCAT (NN alpha) (NN beta))")
+    assert unk.head_child is None
+    assert unk.children[0].children[0].head_child is None  # leaf node
+
+    # 5. Default leftmost / rightmost fallback when no priority tag matches
+    frag_right = parse_bracketed_tree("(FRAG (NP (PRP me)) (ADJP (JJ happy)))")
+    assert frag_right.head_child is not None and frag_right.head_child.label == "ADJP"
+    intj_left = parse_bracketed_tree("(INTJ (UH Oh) (UH wow))")
+    assert intj_left.head_child is not None and intj_left.head_child.child_idx == 0
+
+
+def test_richnode_methods_leaf_words_and_roundtrip():
+    src = "(ROOT (S (NP (PRP She)) (VP (VBD smiled)) (. .)))"
+    root = parse_bracketed_tree(src)
+    assert root.leaf_words() == ["She", "smiled", "."]
+    assert root.to_bracketed() == src
+
+
 def test_tregex_primitives_navigation():
     root = parse_bracketed_tree(
         "(ROOT (S (S (NP (PRP I)) (VP (VBD left))) (, ,) (CC and) (S (NP (PRP she)) (VP (VBD stayed))) (. .)))"

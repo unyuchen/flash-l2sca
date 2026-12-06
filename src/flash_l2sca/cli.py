@@ -20,7 +20,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "inputs",
         nargs="*",
-        help="Input `.txt` / `.jsonl` file paths, or omit to use `--text`.",
+        help="Input `.txt` / `.jsonl` files or directories containing them (omit to use `--text`).",
     )
     parser.add_argument("--text", "-t", type=str, help="Analyze an inline text string directly.")
     parser.add_argument("--output", "-o", type=str, help="Optional output file path (CSV or JSON).")
@@ -41,6 +41,20 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _iter_input_files(raw_inputs: list[str]) -> list[Path]:
+    """Expand file and directory paths into a deterministic list of `.txt`/`.jsonl` files."""
+    expanded: list[Path] = []
+    for raw in raw_inputs:
+        p = Path(raw)
+        if p.is_dir():
+            for child in sorted(p.rglob("*")):
+                if child.is_file() and child.suffix.lower() in {".txt", ".jsonl"}:
+                    expanded.append(child)
+        else:
+            expanded.append(p)
+    return expanded
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
@@ -48,8 +62,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.text:
         records.append(("inline", args.text))
 
-    for raw_path in args.inputs:
-        p = Path(raw_path)
+    for p in _iter_input_files(args.inputs):
+        if not p.is_file():
+            print(f"Error: input path not found: {p}", file=sys.stderr)
+            return 2
         if p.suffix.lower() == ".jsonl":
             for idx, line in enumerate(p.read_text(encoding="utf-8").splitlines()):
                 if not line.strip():

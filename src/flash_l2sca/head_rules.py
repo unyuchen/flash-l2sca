@@ -210,9 +210,8 @@ def _coordination_fix(head_idx: int, daughters: tuple["RichNode", ...]) -> int:
     """
     if head_idx >= 2 and daughters[head_idx - 1].base_label in ("CC", "CONJP"):
         cand = head_idx - 2
-        # Match Stanford CollinsHeadFinder.postOperationFix behavior
-        first_node = daughters[cand]
-        while cand >= 0 and first_node.is_preterminal and first_node.base_label in PTB_PUNCT_TAGS:
+        # Skip intervening punctuation preterminals (e.g., Oxford comma in `A , and B`)
+        while cand >= 0 and daughters[cand].is_preterminal and daughters[cand].base_label in PTB_PUNCT_TAGS:
             cand -= 1
         if cand >= 0:
             return cand

@@ -182,16 +182,61 @@ Under **strictly unified default parameters (`pos_batch_size=1000, batch_size=12
 
 ---
 
-## 5. Quick-Start Guide & Academic Citation Etiquette
+## 5. Engineering Guardrails: 46 Automated "Examiner Functions" and 93.8% Code Coverage
 
-`flash-l2sca` is now officially live on PyPI and open-sourced under the MIT License—including full source code, 11 golden syntax-tree unit tests, the 60-passage multi-genre benchmark corpus, reproducible ablation scripts, **a single-file zero-setup Google Colab speed-test notebook**, and **an interactive Gradio web app**.
+The biggest risk in building fast research software is silently skewing numerical outputs while chasing speed—or crashing mid-run on messy real-world text. Rather than relying on pasting a few sentences by hand to eyeball whether the script crashes, we built a suite of **46 automated `pytest` unit and regression tests ("examiner functions")** under `tests/`, exercising **`93.8%` of executable statements** across the core package (including **`99.0%`** on `rules_lu2010.py`, **`97.2%`** on `cli.py`, and **`100%`** on `scorer.py`).
+
+Every time we touch the codebase and run `pytest`, all 46 examiners run in seconds and verify exact ground-truth answers. Here are two concrete examples directly from the test suite:
+
+**Examiner 1: Linguistic Anti-Trap Guard (preventing `and` inside an object clause from inflating T-units)**
+
+```python
+def test_embedded_coordination_inside_sbar_guard_t1():
+    # Sentence: "She said that [I went home, and I slept]."
+    # Despite internal 'and' coordination, both clauses sit inside a 'that' SBAR -> strictly 1 T-unit (T=1)!
+    embedded_coord = (
+        "(ROOT (S (NP (PRP She)) (VP (VBD said) "
+        "(SBAR (IN that) (S (S (NP (PRP I)) (VP (VBD went) (ADVP (RB home)))) "
+        "(, ,) (CC and) (S (NP (PRP I)) (VP (VBD slept)))))) (. .)))"
+    )
+    res = analyze_bracketed_trees([embedded_coord])
+    assert res.counts["T"] == 1        # Must never split into T=2
+    assert res.counts["C"] == 3        # 1 matrix clause + 2 conjoined subordinate clauses
+    assert res.indices["C/T"] == 3.0   # Any drift immediately fails the build
+```
+
+**Examiner 2: Zero-Drift Length-Carpooling & Wild LLM Output Stress Guard**
+
+```python
+def test_length_sorted_batch_matches_single_doc_trees_exactly(cpu_engine):
+    # Interleave 2-word and multi-clause passages to verify global length-sorted batching matches single-doc runs 100%
+    mixed_docs = [
+        "Wait here. Although previous implementations spawned external Java processes, modern pipelines batch tensors.",
+        "I slept.",
+        "Run fast, and win!",
+    ]
+    single_res = [cpu_engine.analyze_text(d, include_trees=True) for d in mixed_docs]
+    batch_res = cpu_engine.analyze_batch(mixed_docs, include_trees=True)
+
+    for s, b in zip(single_res, batch_res):
+        assert s.indices == b.indices  # All 14 indices must match identically
+        assert s.trees == b.trees      # Full bracketed constituency trees must match character-for-character
+```
+
+Beyond these, the 46 examiners also lock down **Oxford-comma phrase coordination (`quickly, and quietly`)**, **full 60-passage / 840-pair golden regression parity against Stanford Tregex**, and **messy LLM outputs in the wild**—including emojis (`🚀🎉`), mixed CJK-English text, raw URLs, Markdown snippets, and empty/whitespace-only responses without ever raising a `ZeroDivisionError`.
+
+---
+
+## 6. Quick-Start Guide & Academic Citation Etiquette
+
+`flash-l2sca` is now officially live on PyPI and open-sourced under the MIT License—including full source code, 46 automated unit & regression tests (`93.8%` statement coverage), the 60-passage multi-genre benchmark corpus, reproducible ablation scripts, **a single-file zero-setup Google Colab speed-test notebook**, and **an interactive Gradio web app**.
 
 - **GitHub Repository**: `https://github.com/unyuchen/flash-l2sca`
 - **Official PyPI Page**: `https://pypi.org/project/flash-l2sca/`
-- **One-Line CLI Export to CSV (zero code required for corpus linguistics workflows!)**:
+- **One-Line CLI Export to CSV (pass a whole folder of `.txt` essays or a `.jsonl` file—zero code required!)**:
   ```bash
   pip install flash-l2sca
-  flash-l2sca your_essays.jsonl --format csv -o l2sca_14_indices.csv
+  flash-l2sca ./your_essays_folder/ --format csv -o l2sca_14_indices.csv
   ```
 - **Launch the Local Interactive Web Demo (paste an English passage to inspect all 14 indices + bracketed trees in milliseconds)**:
   ```bash

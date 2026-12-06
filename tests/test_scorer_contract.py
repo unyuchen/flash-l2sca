@@ -28,9 +28,8 @@ def test_sentence_ct_floor_mode():
     assert res.indices["C/T"] == 1.0
 
 
-def test_structured_scorer_schema_parity():
-    engine = FlashL2SCA(device="cpu", batch_size=16)
-    scorer = StructuredSyntaxScorer(engine=engine, use_presegmented_sentences=True)
+def test_structured_scorer_schema_parity(cpu_engine: FlashL2SCA):
+    scorer = StructuredSyntaxScorer(engine=cpu_engine, use_presegmented_sentences=True)
 
     processed_ok = {
         "status": "ok",

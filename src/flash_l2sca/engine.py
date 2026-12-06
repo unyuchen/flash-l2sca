@@ -34,8 +34,21 @@ DEFAULT_POS_BATCH_SIZE = 1000
 DEFAULT_CONSTITUENCY_BATCH_SIZE: dict[str, int] = {"mps": 128, "cuda": 128, "cpu": 64}
 
 
+def _has_cached_en_models(dir_path: str | Path | None) -> bool:
+    """Return True if English `tokenize`, `pos`, and `constituency` models already exist in `dir_path`."""
+    if dir_path is None:
+        return False
+    base = Path(dir_path)
+    return (
+        (base / "resources.json").is_file()
+        and (base / "en" / "tokenize").is_dir()
+        and (base / "en" / "pos").is_dir()
+        and (base / "en" / "constituency").is_dir()
+    )
+
+
 def resolve_model_dir(model_dir: str | Path | None = None) -> str | None:
-    """Resolve Stanza model directory, preferring explicit path, env var, or local cache."""
+    """Resolve Stanza model directory, preferring explicit path, env var, repo cache, or home cache."""
     if model_dir is not None:
         return str(Path(model_dir).expanduser().resolve())
     env_dir = os.environ.get("STANZA_RESOURCES_DIR")
@@ -45,6 +58,9 @@ def resolve_model_dir(model_dir: str | Path | None = None) -> str | None:
     repo_cache = Path(__file__).resolve().parents[2] / ".stanza_resources"
     if (repo_cache / "resources.json").is_file():
         return str(repo_cache)
+    home_cache = Path.home() / "stanza_resources"
+    if (home_cache / "resources.json").is_file():
+        return str(home_cache)
     return None
 
 
@@ -139,7 +155,8 @@ class FlashL2SCA:
         }
         if self.model_dir is not None:
             pipeline_kwargs["dir"] = self.model_dir
-        if not auto_download and self.model_dir is not None:
+        # Skip unnecessary GitHub `resources.json` HTTP checks whenever models are already cached locally
+        if not auto_download or _has_cached_en_models(self.model_dir):
             pipeline_kwargs["download_method"] = None
 
         self.pipeline = stanza.Pipeline(**pipeline_kwargs)
