@@ -2,15 +2,15 @@
 
 **Zero-Java, GPU/MPS-Batched Python Implementation of Lu (2010)'s Syntactic Complexity Analyzer Powered by Stanford Stanza**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](https://github.com/unyuchen/flash-l2sca/blob/main/LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://github.com/unyuchen/flash-l2sca/blob/main/pyproject.toml)
 [![Backend: PyTorch + Stanza](https://img.shields.io/badge/Backend-PyTorch%20%2B%20Stanza-orange.svg)](https://stanfordnlp.github.io/stanza/)
 
 `flash-l2sca` is a lightweight (~500-line), clean-room **MIT-licensed** Python micro-kernel that computes all **9 foundational structural counts** and **14 syntactic complexity indices** defined in **Xiaofei Lu's (2010) L2 Syntactic Complexity Analyzer (L2SCA)**—without Java, `JPype`, subprocess spawning, or temporary disk files.
 
 Designed for **in-memory batch evaluation** in LLM style analysis, RLHF / preference reward loops, and large-scale corpus linguistics, `flash-l2sca` keeps a single neural constituency pipeline resident on the accelerator (~390 MB of model weights; ~0.65–1.13 GB peak on CUDA during 200-document batches) and processes **200 multi-sentence passages in 3.95 s on an NVIDIA A100-80GB, 4.00 s on an NVIDIA L4, 4.61 s on an Apple M5 laptop, and 4.75 s on a free Colab Tesla T4 (184×–519× faster than per-document subprocess invocation)**.
 
-![From 41 Minutes to 4 Seconds: 200-Document Parsing Throughput](benchmarks/results/fig1_ablation_speedup.png)
+![From 41 Minutes to 4 Seconds: 200-Document Parsing Throughput](https://raw.githubusercontent.com/unyuchen/flash-l2sca/main/benchmarks/results/fig1_ablation_speedup.png)
 
 ---
 
@@ -22,7 +22,7 @@ Designed for **in-memory batch evaluation** in LLM style analysis, RLHF / prefer
 - **Modest Accelerator Footprint**: ~390 MB of resident model weights, with a ~1.1 GB CUDA peak on 200-document batches (about 8% of a free 15 GB Colab T4 and 5% of a 22 GB L4), so it can stay co-resident alongside an LLM or reward model.
 - **Pre-Segmented Sentence Lock**: Supports both raw prose strings and pre-segmented sentence lists (`analyze_sentences_batch`) when strict external sentence boundary preservation (e.g., `pysbd`) is required.
 
-![Why Sentence Length != Syntactic Complexity: 2D Genre Fingerprint](benchmarks/results/fig2_accuracy_and_fingerprint.png)
+![Why Sentence Length != Syntactic Complexity: 2D Genre Fingerprint](https://raw.githubusercontent.com/unyuchen/flash-l2sca/main/benchmarks/results/fig2_accuracy_and_fingerprint.png)
 
 ---
 
@@ -140,7 +140,7 @@ python app.py
 
 ## Benchmarks: Accuracy Alignment & Cross-Platform Speed
 
-All benchmark scripts and the 60-passage multi-genre evaluation corpus (`benchmarks/data/public_eval_corpus.jsonl`) are included in [`benchmarks/`](benchmarks/), along with a **self-contained 1-click Google Colab notebook** ([`benchmarks/colab_t4_a100_benchmark.ipynb`](benchmarks/colab_t4_a100_benchmark.ipynb)).
+All benchmark scripts and the 60-passage multi-genre evaluation corpus (`benchmarks/data/public_eval_corpus.jsonl`) are included in [`benchmarks/`](https://github.com/unyuchen/flash-l2sca/tree/main/benchmarks), along with a **self-contained 1-click Google Colab notebook** ([`benchmarks/colab_t4_a100_benchmark.ipynb`](https://github.com/unyuchen/flash-l2sca/blob/main/benchmarks/colab_t4_a100_benchmark.ipynb)).
 
 ### 1. Tree-Level Structural Parity
 Evaluated across **60 multi-genre passages (164 sentences, 2,428 words, 840 index pairs)** covering simple narratives, coordinated compound prose, deep subordination, dense academic nominalizations, LLM explanations, and inversions/fragments:
@@ -203,4 +203,4 @@ If you use `flash-l2sca` in academic research, **please cite both Xiaofei Lu's (
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the [MIT License](https://github.com/unyuchen/flash-l2sca/blob/main/LICENSE).
