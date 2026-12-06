@@ -2,18 +2,18 @@
 
 ## 1. When 2026 High-Speed GPU Rails Meet a 1900 Steam Locomotive
 
-> **TL;DR**: When evaluating LLM generation, controlling text style, or analyzing English corpora, **L2SCA (Lu, 2010)** is the gold standard for measuring how deep a sentence's syntactic skeleton goes. Yet traditional implementations restart a Java Virtual Machine and read/write temporary files for every single passage, taking **14–41 minutes** to score just 200 short texts. This post introduces **`flash-l2sca`**, a pure-Python + PyTorch heterogeneous batching package built from scratch (`MIT` license, zero Java, under 500 lines of core code) that compresses 200-passage parsing directly into the **4-second range, achieving a 184–519× speedup**, while maintaining **100% zero-error parity (`r = 1.0000`)** with the original rules.
+> **TL;DR**: When evaluating LLM generation, controlling text style, or analyzing English corpora, **L2SCA (Lu, 2010)** is the gold standard for measuring how deep a sentence's syntactic skeleton goes. Yet traditional implementations restart a Java Virtual Machine and read/write temporary files for every single passage, taking **14–41 minutes** to score just 200 short texts. This post introduces **`flash-l2sca`**, a pure-Python + PyTorch heterogeneous batching package built from scratch that compresses 200-passage parsing directly into the **4-second range, achieving a 184–519× speedup**, while maintaining **100% zero-error alignment** with the original rules.
 
 Large language models have long since become an unavoidable topic across computer science. Yet whenever we sit down to seriously run LLM generation evaluation, controllable style rewriting, or corpus analysis, we quickly realize that counting surface length (Word Count) is far too coarse—after all, an elementary-schooler stringing ten clauses together with `and` in a running log can rack up a high word count too. To genuinely measure the "skeletal depth" of a sentence, **L2SCA**, proposed by Professor Xiaofei Lu (2010) at Penn State University—comprising **9 foundational structural counts** and **14 syntactic complexity indices**—remains the recognized gold standard to this day, and its linguistic design is remarkably elegant.
 
 On the engineering side, however, this metric suite has gone through three generations of architecture, and the first two still struggle to fit into modern deep learning pipelines.
 
-- **Gen 1: Legacy "Python Messenger + Java Subprocess" Architecture (Lu, 2010).** Although the outermost layer of original L2SCA is a legacy Python script, it computes no syntax itself. For every single text, it spawns a background subprocess, wakes up the legacy 2003 Java **Stanford Parser** and 2006 **Tregex**, and chugs through reading and writing `/tmp` temporary files. It looks like placing a coal-fired steam locomotive onto high-speed rails: the GPU tracks underneath can easily hit 300 km/h, yet at every single stop you have to pull the brake, light the fire, and shovel coal into the firebox, restarting the JVM each time. **By the time two hundred texts finish running, tomorrow's sun has already come up.**
+- **Gen 1: Legacy "Python + Java Subprocess" Architecture (Lu, 2010).** Although the outermost layer of original L2SCA is a legacy Python script, it computes no syntax itself. For every single text, it spawns a background subprocess, wakes up the legacy 2003 Java **Stanford Parser** and 2006 **Tregex**, and chugs through reading and writing `/tmp` temporary files. It looks like placing a coal-fired steam locomotive onto high-speed rails: the GPU tracks underneath can easily hit 300 km/h, yet at every single stop you have to pull the brake, light the fire, and shovel coal into the firebox, restarting the JVM each time. **By the time two hundred texts finish running, tomorrow's sun has already come up.**
 - **Gen 2: Community Transitional Ports (`NeoSCA`).** Everyone has suffered through configuring Java environments long enough, and the community already has an excellent open-source project, **`NeoSCA`**, that undertook a modernization effort. When applied to deep learning and remote compute servers, however, two areas still call for improvement:
   1. **Outdated dependencies on PyPI.** Typing `pip install neosca` today installs the latest release (`0.0.55`), which still relies on `JPype1` under the hood to summon a Java Virtual Machine inside Python—throwing immediate red-text errors on Java-free servers or fresh Macs while remaining single-document serial.
-  2. **A desktop-centric pivot on GitHub.** Although newer repository builds dropped Java in favor of Stanza, they pivoted toward a standalone desktop software route—adopting the copyleft `GPLv3` license and coupling the `PyQt5` GUI library into low-level modules. On a headless remote command-line Linux GPU server with no display or desktop GUI attached, a simple `import` crashes and exits because display window libraries cannot be found.
-- **Gen 3: Pure-Python + PyTorch Heterogeneous Batching Micro-Kernel (`flash-l2sca`, Ours).** Unable to find a wheel that fit my hand, I built a clean **MIT-licensed** pure-Python package from scratch on top of Stanford's modern neural library **Stanza**: **`flash-l2sca`** (**zero Java, zero temporary files, under 500 lines of core code**, with resident model weights of only ~**390 MB**).
-- Perhaps you are wondering: **why is replacing Java with Python hundreds of times faster instead?** Going beyond the language switch itself, the primary reason is that we completely eliminated the cold-start tax of restarting the JVM and reading/writing disk per passage: outer tree rules replace cross-process Tregex with microsecond-level in-memory pointer lookups, while the syntax-tree inference accounting for 93% of compute is handed directly to **PyTorch's C++/CUDA/MPS matrix engine for length-batched parallel execution**—compressing the parsing time of 200 English passages directly from **tens of minutes into the 4-second range**; meanwhile, a cloud inference NVIDIA L4 takes just **4.00 seconds**, a local Apple M5 takes **4.61 seconds**, and a free Colab T4 takes **4.75 seconds**.
+  2. **Newer GitHub versions pivot to desktop.** Although newer repository builds dropped Java in favor of Stanza, they pivoted toward a standalone desktop software route—adopting the copyleft `GPLv3` license and coupling the `PyQt5` GUI library into low-level modules. On a headless remote command-line Linux GPU server with no display or desktop GUI attached, a simple `import` crashes and exits because display window libraries cannot be found.
+- **Gen 3: Pure-Python + PyTorch Heterogeneous Batching Micro-Kernel (`flash-l2sca`, Ours).** Unable to find a wheel that fit my hand, I built a clean **MIT-licensed** pure-Python package from scratch on top of Stanford's modern neural library **Stanza**: **`flash-l2sca`**, whose resident model weights take only ~**390 MB**.
+- Perhaps you are wondering: **why is replacing Java with Python hundreds of times faster instead?** The primary reason is that we completely eliminated the cold-start redundancy of restarting the JVM and reading/writing disk per passage: outer tree rules replace cross-process Tregex with microsecond-level in-memory pointer lookups, while the syntax-tree inference accounting for 93% of compute is handed directly to **PyTorch's C++/CUDA/MPS matrix engine for length-batched parallel execution**, compressing the parsing time of 200 English passages directly from **tens of minutes into the 4-second range**. A cloud inference NVIDIA L4 takes just **4.00 seconds**, an Apple M5 takes **4.61 seconds**, and a free Colab T4 takes **4.75 seconds**.
 
 | Generation & Tool | License | Core Runtime Dependencies | Ready on Headless Remote Linux? | GPU / MPS Bucketed Batching? | Measured Latency (200 Passages) |
 | :--- | :---: | :--- | :---: | :---: | :---: |
@@ -22,7 +22,7 @@ On the engineering side, however, this metric suite has gone through three gener
 | **Gen 2: `neosca` GitHub** *(`v0.1+`)* | GPLv3 | Stanza + `PyQt5` desktop GUI | `import` fails without GUI libs | Single-doc serial only | ~31–84 s |
 | **Gen 3: `flash-l2sca` (Ours)** | **MIT** | **Pure Python (`torch` + `stanza` only)** | **Native support (Zero Java / Zero GUI)** | **Hybrid tokenization + global bucketed batching** | **4.00–4.75 s (`42–50 docs/s`)** |
 
-Before walking through the underlying principles, let's take a quick look at how convenient it is to call.
+Before walking through the underlying principles, let's first take a quick look at just how convenient it is to call.
 
 ```python
 from flash_l2sca import FlashL2SCA
@@ -42,7 +42,7 @@ When evaluating text depth, the laziest shortcut is to look straight at **Mean L
 
 String ten short clauses together in one breath with `and`, hold off on typing a period, and average sentence length shoots right up while grammatical complexity stays completely in place. Returning to our train analogy, this is like a commuter train pulling twenty plain hard-seat carriages: its total length far exceeds a five-carriage *Orient Express* luxury excursion train, yet each car on the former only fits seats and luggage racks, whereas the latter packs a dining lounge, private compartments, a bathtub, and even a miniature concert salon into its compact carriages.
 
-So how do we squeeze the water out of fake long sentences inflated with `and / but / so`, and measure the true "interior fit-out" of each carriage? That brings us to the ingenious concept introduced by linguist **Kellogg Hunt (1965)**: the **`T-unit` (Minimal Terminable Unit)**—**1 independent main clause + all subordinate clauses attached to it together count as 1 `T-unit`**.
+So how do we squeeze the water out of fake long sentences inflated with `and / but / so`, thereby measuring the true "interior fit-out" of each carriage? That brings us to the ingenious concept introduced by linguist **Kellogg Hunt (1965)**: the **`T-unit` (Minimal Terminable Unit)**—**1 independent main clause + all subordinate clauses attached to it together count as 1 `T-unit`**.
 
 Picture holding a pair of **"syntactic scissors"** aimed straight at conjunctions.
 
@@ -56,13 +56,13 @@ Picture holding a pair of **"syntactic scissors"** aimed straight at conjunction
 
 To test how well this set of metrics performs in practice, we ran an empirical evaluation across 60 English passages spanning 6 distinct genres.
 
-If you look only at **Mean Length of Sentence `MLS`**, `and/but/so`-heavy **coordinated run-on prose (averaging `17.7` words/sentence)** appears longer on the surface than **hardcore academic journal prose (averaging `15.3` words/sentence)**.
+If you look only at **Mean Length of Sentence `MLS`**, `and/but/so`-heavy **coordinated run-on prose, averaging `17.7` words/sentence**, appears longer on the surface than **hardcore academic journal prose, averaging `15.3` words/sentence**.
 
 Once placed onto `flash-l2sca`'s two-dimensional scale, however—plotting clausal nesting depth `C/T` on the horizontal axis against complex nominal density `CN/T` on the vertical axis—their true structure is immediately exposed.
 
 1. **Coordinated run-on prose** falls to pieces under the "syntactic scissors" and sits quietly in the bottom-left corner, with `C/T = 1.09` and a complex nominal density `CN/T` of just **`0.25`**.
 2. **Deeply nested subordinate prose** races rightward along the horizontal axis, reaching **`C/T = 3.75`**.
-3. **Top-tier academic English**, meanwhile, never relies on stacking `because / although` clauses to pad length—its `C/T` stays steady at `1.00`—and instead compresses dense modifying information into noun phrases, taking off vertically along the y-axis to reach **`CN/T = 3.07`, a full 12 times that of run-on prose.**
+3. **Top-tier academic English**, meanwhile, never relies on stacking `because / although` clauses to pad length, keeping its `C/T` steady at `1.00`. Moreover, top-tier academic English compresses dense modifying information into noun phrases, taking off vertically along the y-axis with a **`CN/T` of `3.07`, a full 12 times that of run-on prose.**
 
 ![Why Sentence Length != Syntactic Complexity: 2D Genre Fingerprint](https://raw.githubusercontent.com/unyuchen/flash-l2sca/main/benchmarks/results/fig2_accuracy_and_fingerprint.png)
 
@@ -72,14 +72,14 @@ Once placed onto `flash-l2sca`'s two-dimensional scale, however—plotting claus
 
 When looking at macro-level indices earlier, we used trains as an analogy. Once we pop open the code hood, however, the **Constituency Tree** drawn for us on the GPU by Stanza is essentially an upside-down **extended family tree**.
 
-The reason original L2SCA had to spin up Java to call `Stanford Tregex` comes down to how the rules in Professor Xiaofei Lu's (2010) paper are formulated:
+The reason original L2SCA had to spin up Java to call `Stanford Tregex` comes down to the rules in Professor Xiaofei Lu's (2010) paper.
 
 ```text
 T1 : S|SBARQ|SINV|SQ > ROOT | [$-- S|SBARQ|SINV|SQ !>> SBAR|VP]
 C1 : S|SINV|SQ [> ROOT <, (VP <# VB) | <# MD|VBZ|VBP|VBD | < (VP [<# MD|VBP|VBZ|VBD | < CC < (VP <# MD|VBP|VBZ|VBD)])]
 ```
 
-To turn this rulebook into zero-dependency, microsecond-level pure Python code, do we have to hand-write an elaborate grammar interpreter? Not at all. Looking past the notation to the essence, these cryptic symbols are merely asking about **"generational hierarchy and sibling seniority"**. We simplified them in code with three moves, pushing our single-core pure-Python tree rule engine to a blistering **`23,693 sentences/sec` (averaging just `42.2 microseconds` per tree)**.
+To turn this rulebook into zero-dependency, microsecond-level pure Python code, do we have to hand-write an elaborate grammar interpreter? Looking past the notation to the essence, these cryptic symbols are merely asking about **"generational hierarchy and sibling seniority"**. We simplified them in code with three moves, pushing our single-core pure-Python tree rule engine to a blistering **`23,693 sentences/sec`, namely an average of just `42.2 microseconds` per tree**.
 
 ### Move 1: Issuing a Family Household Registry to "Half-Blind" Nodes (`tree_ops.py`)
 
@@ -88,7 +88,7 @@ The raw tree nodes emitted by Stanza out of the box only recognize their childre
 So in `wrap_stanza_tree()`, we perform a single `O(N)` traversal wrapping every node into a `RichNode` equipped with a complete household registry—recording its parent pointer `.parent` and sibling index `.child_idx`. Once that registry is in place, those intimidating symbols turn into three-to-five-line "relative-lookup helpers":
 
 - **Check immediate parent (`>`)** ➔ Glance directly at `node.parent.base_label`.
-- **Look left at older siblings (`$--`)** ➔ Slice `parent.children[:node.child_idx]` to check whether any older sibling ahead of it is a peer clause `S` (specifically catching the 2nd and 3rd clauses conjoined by `and`).
+- **Look left at older siblings (`$--`)** ➔ Slice `parent.children[:node.child_idx]` to check whether any older sibling ahead of it is a peer clause `S`, specifically catching the 2nd and 3rd clauses conjoined by `and`.
 - **Trace ancestors all the way up the family tree (`>>` and `!>>`)** ➔ A simple `while cur is not None: cur = cur.parent` climbs straight to the root.
 
 **Why bother climbing up the ancestor chain?** Take an example.
@@ -116,7 +116,7 @@ In `head_rules.py`, we use a **6-line nested `for` loop** to call the roll stric
 
 ### Move 3: Linguistic "Anti-Shortcut" Ablation — Why Can't Even One Constraint Be Dropped? (`rules_lu2010.py`)
 
-Armed with "registry lookup" and "head selection", the daunting `T1` rule from the original specification looks like this in `rules_lu2010.py`—**7 lines of Python in total, comments included**:
+Armed with "registry lookup" and "head selection", the headache-inducing `T1` rule from the original specification looks like this in `rules_lu2010.py`—**7 lines of Python in total, comments included**:
 
 ```python
 def match_T1(node: RichNode) -> bool:
@@ -129,7 +129,7 @@ def match_T1(node: RichNode) -> bool:
     return has_left_sister_label(node, _TUNIT_SET) and not has_ancestor_label(node, _SBAR_VP_SET)
 ```
 
-You might wonder: *"Do we really need to be this meticulous? Couldn't an LLM whip up a quick script counting `(S`, `(VP`, and `(NP` brackets and get close enough?"* To let empirical data speak, we ran a dedicated **linguistic rule ablation study** on our 60-passage multi-genre public benchmark (**164 sentences, 2,428 words, 840 index pairs**) to measure just how much damage skipping even a single original constraint causes:
+You might wonder: *"Do we really need to be this meticulous? Couldn't an LLM whip up a quick script counting `(S`, `(VP`, and `(NP` brackets and get close enough?"* To let the facts speak, we ran a dedicated **linguistic rule ablation study** on our 60-passage multi-genre public benchmark—covering **164 sentences, 2,428 words, and 840 index pairs** in total—to see what consequences arise whenever an original constraint is omitted.
 
 | Rule Implementation Variant | Miscounted Sentences (`/ 164`) | Sentence Error Rate | Primary Distorted Index & Cause | Corpus Mean Bias (Pred vs. Gold) | Index MAE |
 | :--- | :---: | :---: | :--- | :---: | :---: |
@@ -146,21 +146,21 @@ Drop even a single constraint, and **20% to 30% of sentences in real prose are m
 
 With tree rules verified as exact, the main event returns to our "high-speed rail dispatch room": **how do we keep the GPU saturated during Stanza's neural inference, which accounts for over 93% of total runtime?**
 
-To make crystal clear where every saved second comes from, we ran a **single-variable additive ablation study** on an Apple M5 across `N = 200` English passages (`548` valid sentences, `9,205` words).
+To clearly understand where every saved second comes from, we ran a **single-variable additive ablation study** on an Apple M5 across `N = 200` English passages (`548` valid sentences, `9,205` words), from which we uncovered two truths.
 
 ![Where Does the Speedup Come From? Step-by-Step Systems Ablation](https://raw.githubusercontent.com/unyuchen/flash-l2sca/main/benchmarks/results/fig4_component_ablation.png)
 
-### Truth 1: Calling `device="mps"` and Feeding Texts One by One Barely Moves Speed at All.
+### Truth 1: Merely Setting `device="mps"` and Feeding Texts One by One Barely Moves Speed at All.
 
 Many folks writing PyTorch scripts habitually call `.to("cuda")` or `.to("mps")` while keeping an outer `for text in texts:` loop feeding one passage at a time. Our benchmark shows that **on an Apple M5, single-document resident CPU (Tier 2) takes `86.26 seconds` (`2.32 docs/s`), while single-document resident M5 GPU (Tier 3) takes `83.97 seconds` (`2.38 docs/s`)—virtually zero improvement.** On small `N = 10` samples, the GPU is even slower than the CPU! The reason is simple: a short passage only has two or three sentences, so the GPU finishes almost the instant its kernels spin up, spending 90% of its time idling at the "ticket gate".
 
-### Truth 2: Hand the "Word-Cutting Odd Jobs" Back to the CPU, Then Line Sentences Up by Length to "Carpool".
+### Truth 2: Hand the "Word-Cutting Odd Jobs" to the CPU, Then Group Sentences by Length.
 
 As shown in the ablation waterfall chart above, each of the three improvements in `engine.py` pulls substantial weight.
 
 1. **Cross-document merging + CPU bulk tokenization offload (`12.99s ➔ 6.95s`, `14.2×` faster tokenization)**: Merging `pos + constituency` into a cross-document batch lowers M5 latency to `12.99 seconds`, yet stage-by-stage timing shows that leaving Stanza's tiny **`1.1 MB`** character-level tokenizer (`tokenize + mwt`) looping on the GPU burns **`5.68 seconds`**—nearly half the total runtime. Moving it back to the CPU—which excels at sequential small tasks—via a single `.bulk_process(texts)` pass slashes **tokenization latency from `5.68 seconds` straight down to `0.40 seconds` (`14.2×` faster)**, doubling overall throughput immediately.
 2. **Cross-document shipping labels + global length sorting (eliminating `84.3%` of `<PAD>` padding waste with `0` tree drift)**: We unpack all `548` sentences across the 200 passages, tag each with a `(doc_idx, sent_idx)` shipping label, and **sort them globally from shortest to longest by word count**. Counting exact matrix slots at `batch_size = 128`, unsorted mixed seating leaves **`47.2%` of all tensor positions filled with meaningless `<PAD>` zeros—stuffing in `8,223` dummy tokens**. After global length sorting, `<PAD>` padding is **slashed by `84.3%`, leaving just `1,291`**. On mixed conversational and academic prose alternating 5-word short sentences with 50-word long sentences (`bs = 64`), padding elimination reaches **`96.0%`, dropping slot waste from `44.1% ➔ 3.1%`**. Reassembled via their shipping labels afterward, the resulting parse trees show **`0 / 548` differences—100% character-for-character identical** to unsorted sentence-by-sentence parsing.
-3. **Locking in the cross-platform Pareto knee (why is `batch_size = 128` the sweet spot?)**: Sweeping latency and memory curves across `bs = 16 ➔ 32 ➔ 64 ➔ 128 ➔ 256 ➔ 512` shows throughput climbing steeply up to `bs = 128` (M5 jumps from `22.0` to `44.5 docs/s`; T4 climbs from `33.9` to `43.2 docs/s`). Pushing blindly to `bs = 512`, however, balloons the M5 driver memory pool by **`+46%` (`2.31 GB ➔ 3.37 GB`)** while throughput regresses back to `43.1 docs/s` (and T4 likewise drops from `43.2` back to `39.3 docs/s`). Thus `pos_bs=1000, batch_size=128` is the Pareto-optimal sweet spot balancing peak speed and compact memory.
+3. **Locking in the cross-platform Pareto knee (why is `batch_size = 128` the most suitable?)**: Sweeping latency and memory curves across `bs = 16 ➔ 32 ➔ 64 ➔ 128 ➔ 256 ➔ 512` shows throughput climbing steeply up to `bs = 128` (M5 jumps from `22.0` to `44.5 docs/s`; T4 climbs from `33.9` to `43.2 docs/s`). Pushing blindly to `bs = 512`, however, balloons the M5 driver memory pool by **`+46%` (`2.31 GB ➔ 3.37 GB`)** while throughput regresses back to `43.1 docs/s` (and T4 likewise drops from `43.2` back to `39.3 docs/s`). Thus `pos_bs=1000, batch_size=128` is the Pareto-optimal sweet spot balancing peak speed and compact memory.
 
 Under **strictly unified default parameters (`pos_batch_size=1000, batch_size=128`)** across three representative hardware tiers—a **local personal laptop (Apple M5)**, a **zero-cost free research cloud GPU (Colab Tesla T4)**, and a **mainstream cloud inference GPU (NVIDIA L4)**—the measured scorecard is:
 

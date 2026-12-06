@@ -1,10 +1,10 @@
-"""Minimalist, publication-grade English figure generator for `flash-l2sca` README & blog.
+"""Minimalist, plain-language English figure generator for `flash-l2sca` README & blog.
 
 Generates clean, single-focus, large-font visuals (PNG @ 300 DPI + vector SVG):
-  1. `fig1_ablation_speedup.(png|svg)`         : Clean 3-platform 4-tier throughput chart (zero footnotes).
-  2. `fig2_accuracy_and_fingerprint.(png|svg)` : 2D Syntactic Contrast across 6 genres (with r=1.0000 parity subtitle).
-  3. `fig3_head_child_trees.(png|svg)`         : Collins (1999) Head-Child percolation cards (`to` vs `would`).
-  4. `fig4_component_ablation.(png|svg)`       : Step-by-step GPU optimization waterfall & padding reduction.
+  1. `fig1_ablation_speedup.(png|svg)`         : 3-platform parsing speed comparison.
+  2. `fig2_accuracy_and_fingerprint.(png|svg)` : 6-genre 2D syntactic contrast.
+  3. `fig3_head_child_trees.(png|svg)`         : Head-word rule cards (`to` vs `would`).
+  4. `fig4_component_ablation.(png|svg)`       : Step-by-step GPU speedup breakdown.
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ def style_clean_axes(ax, y_grid_only: bool = False, x_grid_only: bool = False) -
 
 
 def plot_fig1_speed() -> list[Path]:
-    """Minimalist single-panel Cross-Hardware Throughput Chart (strictly unified config)."""
+    """Minimalist Cross-Hardware Parsing Speed Chart."""
     speed_files = sorted(RESULTS_DIR.glob("speed_*.json"))
     if not speed_files:
         raise FileNotFoundError("No speed_*.json files found in benchmarks/results/")
@@ -68,17 +68,17 @@ def plot_fig1_speed() -> list[Path]:
 
     reports.sort(key=_hw_order)
 
-    fig, ax = plt.subplots(figsize=(8.2, 4.7), dpi=300)
+    fig, ax = plt.subplots(figsize=(8.0, 4.6), dpi=300)
     fig.patch.set_facecolor("white")
 
     def _en_hw(r: dict) -> str:
         raw = str(r["hardware"]["hardware_name"]).lower()
         if "m5" in raw:
-            return "Apple M5\n(Local MPS Laptop)"
+            return "Apple M5\n(Personal Laptop)"
         if "tesla t4" in raw:
-            return "NVIDIA Tesla T4\n(Colab Free Tier)"
+            return "Tesla T4\n(Colab Free GPU)"
         if "l4" in raw:
-            return "NVIDIA L4\n(Cloud Inference GPU)"
+            return "NVIDIA L4\n(Cloud GPU)"
         return str(r["hardware"]["hardware_name"])
 
     hw_labels = [_en_hw(r) for r in reports]
@@ -86,10 +86,10 @@ def plot_fig1_speed() -> list[Path]:
     w = 0.17
 
     tiers = [
-        ("Tier 1: Subprocess Cold-Start", "#cbd5e1", lambda r: float(r["tiers"]["tier1_subprocess_cold"]["docs_per_sec"])),
-        ("Tier 2: CPU Resident (Single-Doc)", "#93c5fd", lambda r: float(r["tiers"]["tier2_cpu_resident_single"]["200"]["docs_per_sec"])),
-        ("Tier 3: GPU/MPS Resident (Single-Doc)", "#fcd34d", lambda r: float(r["tiers"]["tier3_accel_resident_single"]["200"]["docs_per_sec"])),
-        ("Tier 4: flash-l2sca Hybrid Batch-128", "#10b981", lambda r: float(r["tiers"]["tier4_accel_bucketed_batch64"]["200"]["docs_per_sec"])),
+        ("Legacy Subprocess (Java)", "#cbd5e1", lambda r: float(r["tiers"]["tier1_subprocess_cold"]["docs_per_sec"])),
+        ("CPU Single-Doc", "#93c5fd", lambda r: float(r["tiers"]["tier2_cpu_resident_single"]["200"]["docs_per_sec"])),
+        ("GPU Single-Doc", "#fcd34d", lambda r: float(r["tiers"]["tier3_accel_resident_single"]["200"]["docs_per_sec"])),
+        ("flash-l2sca Batched (Ours)", "#10b981", lambda r: float(r["tiers"]["tier4_accel_bucketed_batch64"]["200"]["docs_per_sec"])),
     ]
 
     max_y = 62.0
@@ -116,7 +116,7 @@ def plot_fig1_speed() -> list[Path]:
                     f"{v:.2f}" if v < 1 else f"{v:.1f}",
                     ha="center",
                     va="bottom",
-                    fontsize=8.8,
+                    fontsize=9.0,
                     color="#475569",
                 )
         elif i == 2:
@@ -133,11 +133,10 @@ def plot_fig1_speed() -> list[Path]:
         elif i == 3:
             for r_idx, (rect, v) in enumerate(zip(bars, vals)):
                 sec = float(reports[r_idx]["tiers"]["tier4_accel_bucketed_batch64"]["200"]["wall_sec"])
-                sp = float(reports[r_idx]["headline_speedups_at_n200"]["vs_subprocess_cold_start"])
                 ax.text(
                     rect.get_x() + rect.get_width() / 2,
                     v + 1.3,
-                    f"{v:.1f} docs/s\n({sec:.2f}s · {sp:.0f}x)",
+                    f"{v:.1f} docs/s\n({sec:.2f} s)",
                     ha="center",
                     va="bottom",
                     fontsize=10.0,
@@ -150,7 +149,7 @@ def plot_fig1_speed() -> list[Path]:
     ax.set_xticks(x)
     ax.set_xticklabels(hw_labels, fontsize=10.8, fontweight="bold")
     ax.set_ylim(0, max_y)
-    ax.set_ylabel("Throughput (documents / sec, higher is better)", fontsize=11.0, fontweight="bold", color="#1e293b", labelpad=8)
+    ax.set_ylabel("Speed (documents / sec)", fontsize=11.0, fontweight="bold", color="#1e293b", labelpad=8)
 
     leg = ax.legend(
         loc="lower center",
@@ -159,20 +158,20 @@ def plot_fig1_speed() -> list[Path]:
         frameon=True,
         facecolor="#f8fafc",
         edgecolor="#e2e8f0",
-        fontsize=9.8,
+        fontsize=10.0,
     )
     leg.get_frame().set_linewidth(0.9)
 
     fig.suptitle(
-        "From 41 Minutes to 4 Seconds: 200-Document Parsing Throughput",
-        fontsize=13.8,
+        "Parsing Speed on 200 Passages (Higher is Faster)",
+        fontsize=14.0,
         fontweight="bold",
         color="#0f172a",
         y=0.98,
     )
     ax.set_title(
-        "Unified config (pos_bs=1000, batch_size=128)  |  Peak CUDA footprint: 1.13 GB (379 MB tensors on MPS)",
-        fontsize=9.6,
+        "Unified default settings  |  Peak GPU memory: 1.13 GB",
+        fontsize=10.0,
         color="#64748b",
         pad=50,
     )
@@ -188,12 +187,12 @@ def plot_fig1_speed() -> list[Path]:
 
 
 def plot_fig2_genre_contrast() -> list[Path]:
-    """Minimalist single-panel 2D Syntactic Contrast across the 6 English genres."""
+    """Minimalist 2D Syntactic Contrast across 6 English genres."""
     acc_path = RESULTS_DIR / "accuracy_alignment.json"
     data = json.loads(acc_path.read_text(encoding="utf-8"))
     docs = data["documents"]
 
-    fig, ax = plt.subplots(figsize=(8.4, 5.0), dpi=300)
+    fig, ax = plt.subplots(figsize=(8.2, 4.9), dpi=300)
     fig.patch.set_facecolor("white")
 
     means: dict[str, tuple[float, float]] = {}
@@ -205,19 +204,19 @@ def plot_fig2_genre_contrast() -> list[Path]:
         )
 
     secondary = [
-        ("simple_narrative", "Simple Narrative", (0.11, 0.12)),
-        ("linguistic_edge_cases", "Inversions & Imperatives", (0.11, 0.02)),
-        ("llm_explanatory", "LLM Explanatory Prose", (0.12, -0.02)),
+        ("simple_narrative", "Simple Narrative", (0.10, 0.12)),
+        ("linguistic_edge_cases", "Inversions & Imperatives", (0.10, 0.01)),
+        ("llm_explanatory", "Explanatory Prose", (0.11, -0.02)),
     ]
     for g_key, g_name, (dx, dy) in secondary:
         mx, my = means[g_key]
-        ax.scatter([mx], [my], s=130, color="#94a3b8", edgecolors="white", linewidth=1.8, zorder=3)
+        ax.scatter([mx], [my], s=125, color="#94a3b8", edgecolors="white", linewidth=1.8, zorder=3)
         ax.text(
             mx + dx,
             my + dy,
-            f"{g_name} ({mx:.2f}, {my:.2f})",
+            g_name,
             fontsize=9.8,
-            color="#475569",
+            color="#64748b",
             va="center",
             ha="left",
         )
@@ -229,8 +228,8 @@ def plot_fig2_genre_contrast() -> list[Path]:
             "bg": "#fffbeb",
             "border": "#f59e0b",
             "text_col": "#92400e",
-            "xytext": (2.02, 0.30),
-            "label": "1. Coordinated Run-On (C/T=1.09, CN/T=0.25)\n17.7 words/sentence on surface, yet flat syntax",
+            "xytext": (1.92, 0.32),
+            "label": "1. Coordinated Run-On (C/T=1.09, CN/T=0.25)\n17.7 words/sent, flat structure",
         },
         {
             "key": "subordinate_complex",
@@ -238,8 +237,8 @@ def plot_fig2_genre_contrast() -> list[Path]:
             "bg": "#fef2f2",
             "border": "#ef4444",
             "text_col": "#991b1b",
-            "xytext": (2.62, 2.22),
-            "label": "2. Subordinate Complex (C/T=3.75, CN/T=3.60)\nDeep clausal nesting ('because / although')",
+            "xytext": (2.58, 2.18),
+            "label": "2. Subordinate Complex (C/T=3.75, CN/T=3.60)\nDeeply nested clauses",
         },
         {
             "key": "academic_nominal_dense",
@@ -247,8 +246,8 @@ def plot_fig2_genre_contrast() -> list[Path]:
             "bg": "#ecfdf5",
             "border": "#10b981",
             "text_col": "#065f46",
-            "xytext": (0.85, 3.84),
-            "label": "3. Dense Academic Prose (C/T=1.00, CN/T=3.07)\nOnly 15.3 words/sentence, but 12x nominal density!",
+            "xytext": (0.85, 3.82),
+            "label": "3. Academic Prose (C/T=1.00, CN/T=3.07)\n15.3 words/sent, 12x noun density",
         },
     ]
 
@@ -259,7 +258,7 @@ def plot_fig2_genre_contrast() -> list[Path]:
             item["label"],
             xy=(mx, my),
             xytext=item["xytext"],
-            fontsize=9.8,
+            fontsize=10.0,
             fontweight="bold",
             color=item["text_col"],
             linespacing=1.38,
@@ -283,17 +282,17 @@ def plot_fig2_genre_contrast() -> list[Path]:
         )
 
     style_clean_axes(ax, y_grid_only=False)
-    ax.set_xlim(0.72, 4.72)
-    ax.set_ylim(-0.08, 4.42)
+    ax.set_xlim(0.72, 4.45)
+    ax.set_ylim(-0.08, 4.38)
     ax.set_xlabel(
-        "Clausal Subordination Density — C/T (Clauses per T-unit; higher = deeper nesting)",
-        fontsize=10.8,
+        "Clause Nesting — C/T (higher = more clauses)",
+        fontsize=11.0,
         fontweight="bold",
         color="#1e293b",
         labelpad=8,
     )
     ax.set_ylabel(
-        "Phrasal Elaboration — CN/T (Complex Nominals / T-unit)",
+        "Complex Nominals — CN/T (higher = denser noun phrases)",
         fontsize=10.8,
         fontweight="bold",
         color="#1e293b",
@@ -301,15 +300,15 @@ def plot_fig2_genre_contrast() -> list[Path]:
     )
 
     fig.suptitle(
-        "Why Sentence Length != Syntactic Complexity: 2D Genre Fingerprint",
-        fontsize=13.8,
+        "Longer Sentences != Complex Syntax: 6 English Genres",
+        fontsize=14.0,
         fontweight="bold",
         color="#0f172a",
         y=0.96,
     )
     ax.set_title(
-        "60-passage benchmark means  |  Exact parity with Stanford Tregex across all 14 indices (r = 1.0000, 0 diffs)",
-        fontsize=9.6,
+        "60-passage means (100% match with original L2SCA rules, r = 1.0000)",
+        fontsize=10.0,
         color="#64748b",
         pad=10,
     )
@@ -325,15 +324,15 @@ def plot_fig2_genre_contrast() -> list[Path]:
 
 
 def plot_fig3_head_trees() -> list[Path]:
-    """Minimalist large-font Collins (1999) Head-Child percolation cards."""
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(8.4, 3.7), dpi=300)
+    """Minimalist plain-language Head-Word rule cards."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(8.2, 3.9), dpi=300)
     fig.patch.set_facecolor("white")
 
     def draw_card(ax, border_col, bg_col):
         card = FancyBboxPatch(
             (0.02, 0.03),
             0.96,
-            0.94,
+            0.93,
             boxstyle="round,pad=0.01,rounding_size=0.04",
             facecolor=bg_col,
             edgecolor=border_col,
@@ -380,26 +379,33 @@ def plot_fig3_head_trees() -> list[Path]:
         )
 
     draw_card(ax1, "#fca5a5", "#fffafa")
-    ax1.text(0.50, 0.89, "Non-Finite VP: She wanted [to leave]", ha="center", va="center", fontsize=11.2, fontweight="bold", color="#991b1b")
-    draw_node(ax1, 0.50, 0.70, 0.54, 0.14, 'VP ("to leave")', "#ffffff", "#475569", bold=True, size=10.5)
-    draw_node(ax1, 0.27, 0.38, 0.42, 0.20, 'TO ("to")\n* Priority #1 Head', "#fee2e2", "#dc2626", text_col="#991b1b", bold=True, size=9.8)
-    draw_node(ax1, 0.75, 0.38, 0.34, 0.18, 'VP ("leave")\nNon-head child', "#f1f5f9", "#94a3b8", text_col="#475569", size=9.4)
-    draw_edge(ax1, 0.43, 0.62, 0.28, 0.49, color="#dc2626", lw=2.1)
-    draw_edge(ax1, 0.57, 0.62, 0.74, 0.48, color="#94a3b8", lw=1.4)
-    draw_node(ax1, 0.50, 0.13, 0.90, 0.12, "[BLOCKED] Head is TO -> Excluded from Clause (C)", "#fecaca", "#dc2626", text_col="#7f1d1d", bold=True, size=9.3)
+    ax1.text(0.50, 0.88, "Example 1: She wanted [to leave]", ha="center", va="center", fontsize=11.4, fontweight="bold", color="#991b1b")
+    draw_node(ax1, 0.50, 0.69, 0.54, 0.14, 'Verb Phrase VP ("to leave")', "#ffffff", "#475569", bold=True, size=10.0)
+    draw_node(ax1, 0.28, 0.38, 0.38, 0.19, 'TO ("to")\n* Head Word', "#fee2e2", "#dc2626", text_col="#991b1b", bold=True, size=10.0)
+    draw_node(ax1, 0.74, 0.38, 0.32, 0.18, 'VP ("leave")', "#f1f5f9", "#94a3b8", text_col="#475569", size=9.8)
+    draw_edge(ax1, 0.43, 0.61, 0.29, 0.48, color="#dc2626", lw=2.1)
+    draw_edge(ax1, 0.57, 0.61, 0.73, 0.48, color="#94a3b8", lw=1.4)
+    draw_node(ax1, 0.50, 0.13, 0.86, 0.12, "Excluded: Infinitive (Not a Clause C)", "#fecaca", "#dc2626", text_col="#7f1d1d", bold=True, size=9.8)
 
     draw_card(ax2, "#6ee7b7", "#f6fef9")
-    ax2.text(0.50, 0.89, "Finite Modal VP: She [inevitably would leave]", ha="center", va="center", fontsize=11.0, fontweight="bold", color="#065f46")
-    draw_node(ax2, 0.50, 0.70, 0.74, 0.14, 'VP ("inevitably would leave")', "#ffffff", "#475569", bold=True, size=10.2)
-    draw_node(ax2, 0.17, 0.38, 0.25, 0.20, 'ADVP\n"inevitably"\n(Skipped)', "#f1f5f9", "#94a3b8", text_col="#64748b", size=8.8)
-    draw_node(ax2, 0.52, 0.38, 0.35, 0.20, 'MD ("would")\n* Finite Head Child', "#d1fae5", "#059669", text_col="#065f46", bold=True, size=9.6)
-    draw_node(ax2, 0.84, 0.38, 0.21, 0.20, 'VP\n"leave"', "#f1f5f9", "#94a3b8", text_col="#64748b", size=9.2)
-    draw_edge(ax2, 0.36, 0.62, 0.18, 0.49, color="#94a3b8", lw=1.4)
-    draw_edge(ax2, 0.50, 0.62, 0.52, 0.49, color="#059669", lw=2.1)
-    draw_edge(ax2, 0.64, 0.62, 0.83, 0.49, color="#94a3b8", lw=1.4)
-    draw_node(ax2, 0.50, 0.13, 0.90, 0.12, "[COUNTED] Head is MD -> Matched as Finite Clause (C)", "#a7f3d0", "#059669", text_col="#064e3b", bold=True, size=9.2)
+    ax2.text(0.50, 0.88, "Example 2: She [inevitably would leave]", ha="center", va="center", fontsize=11.2, fontweight="bold", color="#065f46")
+    draw_node(ax2, 0.50, 0.69, 0.74, 0.14, 'Verb Phrase VP ("inevitably would leave")', "#ffffff", "#475569", bold=True, size=9.6)
+    draw_node(ax2, 0.17, 0.38, 0.24, 0.19, 'ADVP\n"inevitably"', "#f1f5f9", "#94a3b8", text_col="#64748b", size=9.0)
+    draw_node(ax2, 0.52, 0.38, 0.34, 0.19, 'MD ("would")\n* Head Word', "#d1fae5", "#059669", text_col="#065f46", bold=True, size=10.0)
+    draw_node(ax2, 0.84, 0.38, 0.21, 0.19, 'VP\n"leave"', "#f1f5f9", "#94a3b8", text_col="#64748b", size=9.4)
+    draw_edge(ax2, 0.36, 0.61, 0.18, 0.48, color="#94a3b8", lw=1.4)
+    draw_edge(ax2, 0.50, 0.61, 0.52, 0.48, color="#059669", lw=2.1)
+    draw_edge(ax2, 0.64, 0.61, 0.83, 0.48, color="#94a3b8", lw=1.4)
+    draw_node(ax2, 0.50, 0.13, 0.86, 0.12, "Counted: Finite Verb (Clause C)", "#a7f3d0", "#059669", text_col="#064e3b", bold=True, size=9.8)
 
-    fig.tight_layout(pad=0.6)
+    fig.suptitle(
+        "Head-Word Rule: Infinitive Phrase vs. True Clause",
+        fontsize=13.6,
+        fontweight="bold",
+        color="#0f172a",
+        y=0.98,
+    )
+    fig.tight_layout(rect=(0, 0, 1, 0.92), pad=0.6)
     saved: list[Path] = []
     for ext in ("png", "svg"):
         out = RESULTS_DIR / f"fig3_head_child_trees.{ext}"
@@ -410,7 +416,7 @@ def plot_fig3_head_trees() -> list[Path]:
 
 
 def plot_fig4_component_waterfall() -> list[Path]:
-    """Minimalist Step-by-Step Optimization Waterfall on Apple M5 (N=200 docs)."""
+    """Minimalist Step-by-Step Speedup Breakdown on Apple M5 (N=200 docs)."""
     ab_path = RESULTS_DIR / "detailed_ablations.json"
     ab = json.loads(ab_path.read_text(encoding="utf-8"))
     wf = ab["systems_ablations"]["waterfall_n200"]
@@ -421,40 +427,40 @@ def plot_fig4_component_waterfall() -> list[Path]:
     s4 = float(wf["step4_full_flash_l2sca_bs128"]["wall_sec"])
     steps = [
         (
-            "1. Naive GPU Loop\n(Single-doc serial)",
+            "1. Single-Doc GPU Loop",
             s0,
             "#fcd34d",
             "#d97706",
             "#92400e",
-            f"{s0:.2f} s  ({200/s0:.1f} docs/s) — GPU starved by 2–3 sentence launches",
+            f"{s0:.2f} s  —  Short passages leave GPU mostly idle",
         ),
         (
-            "2. + Cross-Doc Batch\n(GPU tokenizer, bs=32)",
+            "2. + Cross-Doc Batching",
             s1,
             "#93c5fd",
             "#2563eb",
             "#1e3a8a",
-            f"{s1:.2f} s  ({200/s1:.1f} docs/s, {s0/s1:.1f}x) — 1.1 MB GPU char-tokenizer burns 5.68 s!",
+            f"{s1:.2f} s ({s0/s1:.1f}x)  —  GPU char-tokenizer still takes 5.7 s",
         ),
         (
-            "3. + CPU bulk_process\n(Hybrid tokenizer, bs=32)",
+            "3. + CPU Bulk Tokenizer",
             s2,
             "#6ee7b7",
             "#059669",
             "#065f46",
-            f"{s2:.2f} s   ({200/s2:.1f} docs/s, {s0/s2:.1f}x) — Tokenization drops 5.68 s -> 0.40 s (14.2x)",
+            f"{s2:.2f} s ({s0/s2:.1f}x)  —  CPU bulk tokenization takes only 0.4 s",
         ),
         (
-            "4. + Length-Sorted\n& Pareto bs=128 (Ours)",
+            "4. + Length Sorting (Ours)",
             s4,
             "#10b981",
             "#047857",
             "#064e3b",
-            f"{s4:.2f} s   ({200/s4:.1f} docs/s, {s0/s4:.1f}x) — Cuts <PAD> waste by 84.3% (8,223 -> 1,291)",
+            f"{s4:.2f} s ({s0/s4:.1f}x)  —  84% less padding waste, 0 parse drift",
         ),
     ]
 
-    fig, ax = plt.subplots(figsize=(8.5, 4.1), dpi=300)
+    fig, ax = plt.subplots(figsize=(8.4, 4.0), dpi=300)
     fig.patch.set_facecolor("white")
 
     y = np.arange(len(steps))[::-1]
@@ -465,18 +471,17 @@ def plot_fig4_component_waterfall() -> list[Path]:
     tcols = [s[4] for s in steps]
     notes = [s[5] for s in steps]
 
-    bars = ax.barh(y, vals, height=0.54, color=fills, edgecolor=edges, linewidth=1.3, zorder=3)
+    bars = ax.barh(y, vals, height=0.52, color=fills, edgecolor=edges, linewidth=1.3, zorder=3)
 
     for idx, (bar, val, note, tcol) in enumerate(zip(bars, vals, notes, tcols)):
         if idx == 0:
-            # Put label inside the long top bar so xlim doesn't need to stretch to 150s
             ax.text(
                 val - 2.0,
                 bar.get_y() + bar.get_height() / 2,
                 note,
                 va="center",
                 ha="right",
-                fontsize=9.6,
+                fontsize=9.8,
                 fontweight="bold",
                 color="#78350f",
                 zorder=4,
@@ -488,7 +493,7 @@ def plot_fig4_component_waterfall() -> list[Path]:
                 note,
                 va="center",
                 ha="left",
-                fontsize=9.6,
+                fontsize=9.8,
                 fontweight="bold" if idx == 3 else "normal",
                 color=tcol,
                 zorder=4,
@@ -496,20 +501,20 @@ def plot_fig4_component_waterfall() -> list[Path]:
 
     style_clean_axes(ax, x_grid_only=True)
     ax.set_yticks(y)
-    ax.set_yticklabels(labels, fontsize=10.2, fontweight="bold")
-    ax.set_xlim(0, 92)
-    ax.set_xlabel("End-to-End Wall-Clock Latency for 200 Passages (seconds, lower is better)", fontsize=10.6, fontweight="bold", color="#1e293b", labelpad=8)
+    ax.set_yticklabels(labels, fontsize=10.5, fontweight="bold")
+    ax.set_xlim(0, 90)
+    ax.set_xlabel("Total Time (seconds, lower is faster)", fontsize=10.8, fontweight="bold", color="#1e293b", labelpad=8)
 
     fig.suptitle(
-        "Where Does the Speedup Come From? Step-by-Step Systems Ablation",
-        fontsize=13.5,
+        "From 84s to 4.4s: Step-by-Step GPU Speedup Breakdown",
+        fontsize=14.0,
         fontweight="bold",
         color="#0f172a",
         y=0.98,
     )
     ax.set_title(
-        "Resident Apple M5 (MPS) breakdown (after eliminating 849s subprocess cold-start)  |  0 parse-tree drift",
-        fontsize=9.4,
+        "Apple M5 benchmark on 200 English passages",
+        fontsize=10.0,
         color="#64748b",
         pad=10,
     )
