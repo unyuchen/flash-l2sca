@@ -1,0 +1,105 @@
+{
+  "hardware": {
+    "os": "Linux 6.6.159+",
+    "arch": "x86_64",
+    "python": "3.13.16",
+    "torch": "2.14.1+cu130",
+    "stanza": "1.15.1",
+    "accelerator": "cuda",
+    "hardware_name": "Tesla T4",
+    "total_vram_gb": 14.56,
+    "tag": "cuda_tesla_t4"
+  },
+  "model_load_sec": {
+    "cpu": 4.726,
+    "accelerator": 10.781
+  },
+  "memory_mb": {
+    "after_model_load": {
+      "current_allocated_mb": 388.45,
+      "peak_allocated_mb": 498.65
+    },
+    "after_n200_batch": {
+      "current_allocated_mb": 388.45,
+      "peak_allocated_mb": 1131.52
+    }
+  },
+  "tiers": {
+    "tier1_subprocess_cold": {
+      "measured_n": 10,
+      "per_doc_mean_sec": 12.3416,
+      "per_doc_sd_sec": 2.4856,
+      "docs_per_sec": 0.081,
+      "wall_sec_by_n": {
+        "10": 123.416,
+        "50": 617.08,
+        "200": 2468.319
+      },
+      "note": "N=10 directly timed via 10 fresh subprocesses; N=50 and N=200 linearly projected from per-doc cold-start mean."
+    },
+    "tier2_cpu_resident_single": {
+      "10": {
+        "wall_sec": 21.4391,
+        "docs_per_sec": 0.466
+      },
+      "50": {
+        "wall_sec": 110.3835,
+        "docs_per_sec": 0.453
+      },
+      "200": {
+        "wall_sec": 449.8237,
+        "docs_per_sec": 0.445
+      }
+    },
+    "tier3_accel_resident_single": {
+      "10": {
+        "wall_sec": 2.1692,
+        "docs_per_sec": 4.61
+      },
+      "50": {
+        "wall_sec": 10.8026,
+        "docs_per_sec": 4.629
+      },
+      "200": {
+        "wall_sec": 43.64,
+        "docs_per_sec": 4.583
+      }
+    },
+    "tier4_accel_bucketed_batch64": {
+      "10": {
+        "wall_sec": 0.5335,
+        "docs_per_sec": 18.744
+      },
+      "50": {
+        "wall_sec": 1.3911,
+        "docs_per_sec": 35.942
+      },
+      "200": {
+        "wall_sec": 4.7537,
+        "docs_per_sec": 42.073
+      }
+    }
+  },
+  "batch_size_sweep_n200": {
+    "64": {
+      "wall_sec": 5.9002,
+      "docs_per_sec": 33.897
+    },
+    "128": {
+      "wall_sec": 4.6255,
+      "docs_per_sec": 43.238
+    },
+    "256": {
+      "wall_sec": 5.556,
+      "docs_per_sec": 35.997
+    },
+    "512": {
+      "wall_sec": 5.0862,
+      "docs_per_sec": 39.322
+    }
+  },
+  "headline_speedups_at_n200": {
+    "vs_subprocess_cold_start": 519.24,
+    "vs_cpu_resident_single": 94.63
+  }
+}

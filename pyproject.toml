@@ -1,0 +1,65 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flash-l2sca"
+version = "0.1.0"
+description = "Zero-Java, GPU/MPS-batched Python implementation of Lu (2010)'s L2 Syntactic Complexity Analyzer powered by Stanford Stanza."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [
+    { name = "flash-l2sca Contributors" },
+]
+keywords = [
+    "nlp",
+    "syntactic-complexity",
+    "l2sca",
+    "stanza",
+    "pytorch",
+    "constituency-parsing",
+    "corpus-linguistics",
+    "llm-evaluation",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Text Processing :: Linguistic",
+]
+dependencies = [
+    "torch>=2.0.0",
+    "stanza>=1.8.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "neosca>=0.1.0",
+    "scipy>=1.11.0",
+    "matplotlib>=3.8.0",
+]
+demo = [
+    "gradio>=4.0.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/unyuchen/flash-l2sca"
+Repository = "https://github.com/unyuchen/flash-l2sca"
+Issues = "https://github.com/unyuchen/flash-l2sca/issues"
+
+[project.scripts]
+flash-l2sca = "flash_l2sca.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

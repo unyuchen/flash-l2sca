@@ -1,0 +1,104 @@
+{
+  "hardware": {
+    "os": "Darwin 25.6.0",
+    "arch": "arm64",
+    "python": "3.11.18",
+    "torch": "2.15.0",
+    "stanza": "1.15.1",
+    "accelerator": "mps",
+    "hardware_name": "Apple M5 (MPS)",
+    "tag": "mps_apple_m5"
+  },
+  "model_load_sec": {
+    "cpu": 2.026,
+    "accelerator": 1.283
+  },
+  "memory_mb": {
+    "after_model_load": {
+      "current_allocated_mb": 378.72,
+      "driver_allocated_mb": 1084.31
+    },
+    "after_n200_batch": {
+      "current_allocated_mb": 378.72,
+      "driver_allocated_mb": 2312.62
+    }
+  },
+  "tiers": {
+    "tier1_subprocess_cold": {
+      "measured_n": 10,
+      "per_doc_mean_sec": 4.2465,
+      "per_doc_sd_sec": 0.4208,
+      "docs_per_sec": 0.2355,
+      "wall_sec_by_n": {
+        "10": 42.465,
+        "50": 212.326,
+        "200": 849.306
+      },
+      "note": "N=10 directly timed via 10 fresh subprocesses; N=50 and N=200 linearly projected from per-doc cold-start mean."
+    },
+    "tier2_cpu_resident_single": {
+      "10": {
+        "wall_sec": 4.2715,
+        "docs_per_sec": 2.341
+      },
+      "50": {
+        "wall_sec": 21.3723,
+        "docs_per_sec": 2.339
+      },
+      "200": {
+        "wall_sec": 86.264,
+        "docs_per_sec": 2.318
+      }
+    },
+    "tier3_accel_resident_single": {
+      "10": {
+        "wall_sec": 6.1925,
+        "docs_per_sec": 1.615
+      },
+      "50": {
+        "wall_sec": 20.5403,
+        "docs_per_sec": 2.434
+      },
+      "200": {
+        "wall_sec": 83.9715,
+        "docs_per_sec": 2.382
+      }
+    },
+    "tier4_accel_bucketed_batch64": {
+      "10": {
+        "wall_sec": 0.664,
+        "docs_per_sec": 15.061
+      },
+      "50": {
+        "wall_sec": 1.5774,
+        "docs_per_sec": 31.698
+      },
+      "200": {
+        "wall_sec": 4.611,
+        "docs_per_sec": 43.375
+      }
+    }
+  },
+  "batch_size_sweep_n200": {
+    "64": {
+      "wall_sec": 4.8787,
+      "docs_per_sec": 40.995
+    },
+    "128": {
+      "wall_sec": 4.3342,
+      "docs_per_sec": 46.145
+    },
+    "256": {
+      "wall_sec": 4.2757,
+      "docs_per_sec": 46.776
+    },
+    "512": {
+      "wall_sec": 4.647,
+      "docs_per_sec": 43.039
+    }
+  },
+  "headline_speedups_at_n200": {
+    "vs_subprocess_cold_start": 184.19,
+    "vs_cpu_resident_single": 18.71
+  }
+}

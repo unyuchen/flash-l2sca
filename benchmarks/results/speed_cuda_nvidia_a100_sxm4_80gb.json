@@ -1,0 +1,107 @@
+{
+  "hardware": {
+    "os": "Linux 6.6.159+",
+    "arch": "x86_64",
+    "python": "3.13.16",
+    "torch": "2.14.1+cu130",
+    "stanza": "1.15.1",
+    "accelerator": "cuda",
+    "hardware_name": "NVIDIA A100-SXM4-80GB",
+    "total_vram_gb": 79.25,
+    "tag": "cuda_nvidia_a100_sxm4_80gb"
+  },
+  "provenance_note": "N=200 Tier-4 latency (3.95s, 50.632 docs/s) is the directly measured bs=128 entry (pos_batch_size=128, constituency_batch_size=128) from the A100 sweep; N=10/50 and 645.43 MB peak VRAM reflect the initial bs=64 pass in archive_old_batch_config/speed_cuda_nvidia_a100_sxm4_80gb.json.",
+  "model_load_sec": {
+    "cpu": 3.935,
+    "accelerator": 3.818
+  },
+  "memory_mb": {
+    "after_model_load": {
+      "current_allocated_mb": 388.45,
+      "peak_allocated_mb": 498.65
+    },
+    "after_n200_batch": {
+      "current_allocated_mb": 388.45,
+      "peak_allocated_mb": 645.43,
+      "measured_at_batch_size": 64
+    }
+  },
+  "tiers": {
+    "tier1_subprocess_cold": {
+      "measured_n": 10,
+      "per_doc_mean_sec": 9.1367,
+      "per_doc_sd_sec": 2.2895,
+      "docs_per_sec": 0.1094,
+      "wall_sec_by_n": {
+        "10": 91.367,
+        "50": 456.833,
+        "200": 1827.33
+      },
+      "note": "N=10 directly timed via 10 fresh subprocesses; N=50 and N=200 linearly projected from per-doc cold-start mean."
+    },
+    "tier2_cpu_resident_single": {
+      "10": {
+        "wall_sec": 5.449,
+        "docs_per_sec": 1.835
+      },
+      "50": {
+        "wall_sec": 27.5808,
+        "docs_per_sec": 1.813
+      },
+      "200": {
+        "wall_sec": 109.0218,
+        "docs_per_sec": 1.834
+      }
+    },
+    "tier3_accel_resident_single": {
+      "10": {
+        "wall_sec": 1.5391,
+        "docs_per_sec": 6.497
+      },
+      "50": {
+        "wall_sec": 7.8125,
+        "docs_per_sec": 6.4
+      },
+      "200": {
+        "wall_sec": 31.451,
+        "docs_per_sec": 6.359
+      }
+    },
+    "tier4_accel_bucketed_batch64": {
+      "10": {
+        "wall_sec": 0.374,
+        "docs_per_sec": 26.737
+      },
+      "50": {
+        "wall_sec": 1.112,
+        "docs_per_sec": 44.966
+      },
+      "200": {
+        "wall_sec": 3.95,
+        "docs_per_sec": 50.632
+      }
+    }
+  },
+  "batch_size_sweep_n200": {
+    "16": {
+      "wall_sec": 7.5243,
+      "docs_per_sec": 26.581
+    },
+    "32": {
+      "wall_sec": 5.314,
+      "docs_per_sec": 37.636
+    },
+    "64": {
+      "wall_sec": 4.3244,
+      "docs_per_sec": 46.249
+    },
+    "128": {
+      "wall_sec": 3.95,
+      "docs_per_sec": 50.632
+    }
+  },
+  "headline_speedups_at_n200": {
+    "vs_subprocess_cold_start": 462.62,
+    "vs_cpu_resident_single": 27.6
+  }
+}

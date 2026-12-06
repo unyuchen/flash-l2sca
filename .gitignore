@@ -1,0 +1,30 @@
+# Virtual environments & model caches
+.venv/
+.stanza_resources/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Packaging & build artifacts
+build/
+dist/
+*.egg-info/
+
+# Local verification, personal drafts, Word exports & archive runs
+.local_verify/
+*.tmp
+docs/*.docx
+docs/~$*
+docs/*_draft.md
+docs/*_blueprint.md
+docs/blog_zhihu_cn.md
+docs/post_xiaohongshu_cn.md
+benchmarks/plot_blog_cn_figures.py
+benchmarks/results/archive_old_batch_config/
+benchmarks/results/blog_cn_*.png
+
+# OS metadata
+.DS_Store
