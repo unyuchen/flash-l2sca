@@ -8,9 +8,9 @@
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://github.com/unyuchen/flash-l2sca/blob/main/pyproject.toml)
 [![Backend: PyTorch + Stanza](https://img.shields.io/badge/Backend-PyTorch%20%2B%20Stanza-orange.svg)](https://stanfordnlp.github.io/stanza/)
 
-`flash-l2sca` is a lightweight (~500-line), clean-room **MIT-licensed** Python micro-kernel that computes all **9 foundational structural counts** and **14 syntactic complexity indices** defined in **Xiaofei Lu's (2010) L2 Syntactic Complexity Analyzer (L2SCA)**—without Java, `JPype`, subprocess spawning, or temporary disk files.
+`flash-l2sca` is a clean-room **MIT-licensed** pure-Python toolkit that computes all **9 foundational structural counts**, **14 syntactic complexity indices**, **13 Tregex sub-rule diagnostics**, and **sentence-rhythm dispersion metrics** based on **Xiaofei Lu's (2010) L2 Syntactic Complexity Analyzer (L2SCA)**—without Java, `JPype`, subprocess spawning, or temporary disk files.
 
-Designed for **in-memory batch evaluation** in LLM style analysis, RLHF / preference reward loops, and large-scale corpus linguistics, `flash-l2sca` keeps a single neural constituency pipeline resident on the accelerator (~390 MB of model weights; **1.13 GB peak on CUDA** during 200-document batches) and processes **200 multi-sentence passages in 4.00 s on an NVIDIA L4, 4.61 s on an Apple M5 laptop, and 4.75 s on a free Colab Tesla T4 (184×–519× faster than per-document subprocess invocation)**.
+Designed for **high-throughput corpus linguistics, LLM stylistic alignment, Best-of-N reranking, and RLHF / GRPO verifiable rewards**, `flash-l2sca` keeps a single neural constituency pipeline resident on the accelerator (~390 MB of model weights; **1.13 GB peak on CUDA** during 200-document batches) and processes **200 multi-sentence passages in 4.00 s on an NVIDIA L4, 4.61 s on an Apple M5 laptop, and 4.75 s on a free Colab Tesla T4 (184×–519× faster than per-document subprocess invocation)**.
 
 ![From 41 Minutes to 4 Seconds: 200-Document Parsing Throughput](https://raw.githubusercontent.com/unyuchen/flash-l2sca/main/benchmarks/results/fig1_ablation_speedup.png)
 
@@ -22,6 +22,9 @@ Designed for **in-memory batch evaluation** in LLM style analysis, RLHF / prefer
 - **Exact Lu (2010) Tree-Pattern Parity (`r = 1.0000`, `MAE = 0`)**: Translates all 12 original Penn Treebank Tregex sub-patterns and **Collins (1999)** head-percolation rules (`<#`) into composable `O(N)` Python tree predicates (`~23,700 trees/sec`, `42 µs/tree`)—verified with **0 discrepancies across 164 sentences (840 index pairs)** on identical Stanza constituency trees.
 - **Hybrid CPU-GPU Length-Bucketed Batching**: Pairs fast CPU `bulk_process` tokenization (`14.2×` faster than GPU character tokenization) with cross-document sentence flattening and word-length-sorted GPU/MPS micro-batching (`pos_batch_size=1000`, `batch_size=128`), cutting rectangular `<PAD>` token waste by **84.3%** (`8,223 -> 1,291` pad tokens) with **zero parse-tree drift**.
 - **Modest Accelerator Footprint**: ~390 MB of resident model weights, with a **1.13 GB CUDA peak** on 200-document batches (7.6% of a free 15 GB Colab T4 and 5.0% of a 22 GB L4), co-residing effortlessly alongside an LLM or reward model.
+- **Fine-Grained Interpretability & Sentence Rhythm (`W_cv`)**: Optionally extracts all 13 Tregex sub-rule breakdowns (`include_subcounts=True`), detokenized surface spans for qualitative inspection (`include_spans=True`), and per-sentence complexity trajectories with length-burstiness dispersion (`include_sentences=True`).
+- **LLM Syntactic Alignment, Best-of-N Reranking & RLHF/GRPO Rewards**: Ships a zero-API-dependency `SyntacticAlignmentScorer` (with bidirectional rhythm matching, drop-in HuggingFace `trl.GRPOTrainer` reward hooks, and preset literature/human Q&A profiles) plus `debias_scores()` to strip nominal-complexity bluffing bias from judge scores.
+- **Constant-Memory Corpus Streaming & Ecosystem Bridges**: Streams million-document `.jsonl` corpora with automatic checkpoint resume (`stream_jsonl`), visual CLI progress reporting (`--progress`), Pandas/Polars conversion (`results_to_dataframe`), and HuggingFace `Dataset.map(batched=True)` integration (`make_hf_map_fn`).
 - **Pre-Segmented Sentence Lock**: Supports both raw prose strings and pre-segmented sentence lists (`analyze_sentences_batch`) when strict external sentence boundary preservation (e.g., `pysbd`) is required.
 
 ![Why Sentence Length != Syntactic Complexity: 2D Genre Fingerprint](https://raw.githubusercontent.com/unyuchen/flash-l2sca/main/benchmarks/results/fig2_accuracy_and_fingerprint.png)
@@ -96,18 +99,63 @@ docs_sentences = [
 results = sca.analyze_sentences_batch(docs_sentences)
 ```
 
-### 3. Command-Line Interface (`flash-l2sca`)
+### 3. Fine-Grained Spans, Sub-Rules & Sentence Rhythm (`W_cv`)
+
+```python
+res = sca.analyze_text(
+    "Short hook. When fuel prices jump sharply, supermarkets pass higher logistics costs to families.",
+    include_subcounts=True,
+    include_spans=True,
+    include_sentences=True,
+)
+print("Extracted DC spans :", res.spans["DC"])                 # ['When fuel prices jump sharply']
+print("CN sub-rules       :", res.subcounts["CN1"], res.subcounts["CN2"], res.subcounts["CN3"])
+print("Rhythm burstiness  :", res.sentence_dispersion["W_cv"]) # Sentence-length CV
+```
+
+### 4. LLM Syntactic Alignment, RLHF/GRPO Rewards & Judge Debiasing
+
+```python
+from flash_l2sca import SyntacticAlignmentScorer, debias_scores
+
+# Score & rank candidate generations toward an empirical human Q&A or L2 proficiency profile
+scorer = SyntacticAlignmentScorer("hc3_human_qa", engine=sca, include_rhythm=True)
+ranked = scorer.rank_candidates([
+    "Thermal elevation systematically induces macromolecular denaturation across microbial populations.",
+    "Boiling water kills bacteria quickly because high heat denatures essential cellular proteins.",
+])
+print("Best candidate:", ranked[0]["text"], "| Reward:", round(ranked[0]["reward"], 3))
+
+# Drop-in verifiable reward callable for HuggingFace `trl.GRPOTrainer(reward_funcs=[scorer.trl_reward_func])`
+rewards = scorer.trl_reward_func([[{"role": "assistant", "content": "Clear explanation."}]] )
+
+# Strip word-count and nominal-stuffing bias from external LLM-as-a-Judge / reward scores
+debiased = debias_scores(raw_judge_scores, results, confounders=("W", "CN/T", "MLC", "DC/C"))
+clean_scores = debiased["debiased_scores"]
+```
+
+### 5. Million-Document Streaming, HuggingFace `Datasets` & CLI
+
+```python
+from flash_l2sca import iter_corpus, make_hf_map_fn, stream_jsonl
+
+# Constant-memory streaming with automatic checkpoint resume on interrupted `.jsonl` runs
+stream_jsonl("huge_rollouts.jsonl", "annotated_rollouts.jsonl", engine=sca, chunk_size=512, progress=True)
+
+# Batched Arrow transform for HuggingFace `datasets.Dataset.map(..., batched=True)`
+hf_dataset = hf_dataset.map(make_hf_map_fn(engine=sca, prefix="l2sca_"), batched=True, batch_size=512)
+```
 
 ```bash
 # Single string -> JSON
 flash-l2sca --text "Although it rained heavily, the students arrived on time."
 
-# Entire directory of `.txt` essays or `.jsonl` files -> CSV table
-flash-l2sca ./essays_folder/ --format csv -o scores.csv
-flash-l2sca benchmarks/data/public_eval_corpus.jsonl --format csv -o scores.csv
+# Directory or large `.jsonl` -> streaming CSV / JSONL with sub-rules and visual progress bar
+flash-l2sca ./essays_folder/ --format csv --subcounts --progress -o scores.csv
+flash-l2sca benchmarks/data/hc3_length_matched_600.jsonl --format jsonl --progress -o annotated.jsonl
 ```
 
-### 4. Interactive Web App (Gradio / Hugging Face Spaces)
+### 6. Interactive Web App (Gradio / Hugging Face Spaces)
 
 ```bash
 python app.py
@@ -190,11 +238,21 @@ All three representative platforms—personal laptop (`Apple M5`), zero-cost clo
 > **Methodological Note (Tree-Query Equivalence vs. Parser Generation)**:  
 > Given identical Penn Treebank constituency trees, `flash-l2sca` produces mathematically identical counts to Stanford Tregex. End-to-end on raw text, `flash-l2sca` parses sentences with **Stanford Stanza's modern neural constituency parser** (`ptb3-revised_charlm`; Qi et al., 2020) rather than the 2003 Java PCFG parser (Klein & Manning, 2003) bundled in legacy L2SCA. Researchers should keep a **single parser implementation fixed across all experimental conditions** within a study rather than mixing legacy Java PCFG scores with Stanza neural scores.
 
+### 4. Human vs. LLM Syntactic Alignment Case Study (`300` Length-Matched HC3 Pairs)
+
+![Length-Matched Human vs. LLM Syntactic Divergence and Judge Complexity-Bias Removal](https://raw.githubusercontent.com/unyuchen/flash-l2sca/main/benchmarks/results/fig5_human_llm_alignment.png)
+
+To demonstrate research utility beyond raw speed, `benchmarks/run_alignment_case_study.py` evaluates **300 length-matched question-answering pairs (600 passages total)** from the English **HC3** corpus (Guo et al., 2023), strictly controlling total lexical word count (`Human = 148.9` vs. `LLM = 147.5` words; Cohen's $d = -0.04$):
+
+- **Sentence Rhythm Collapse ($d = -0.95$, $p = 3.4 \times 10^{-26}$)**: Even at equal passage length, LLM responses exhibit sharply lower sentence-length dispersion (`W_cv = 0.357` vs. `0.525`), reflecting uniform, metronomic sentence pacing.
+- **Phrase-Coordination & Subordination Inflation**: LLM answers rely heavily on intra-clause phrase coordination (`CP/T`: `0.709` vs. `0.437`, $d = +0.71$, $p = 1.3 \times 10^{-18}$), complex T-units (`CT/T`: $d = +0.60$), subordination (`DC/C`: $d = +0.36$), and modified complex nominals (`CN/T`: $d = +0.18$, $p < 0.01$).
+- **Judge Complexity-Bias Removal**: Applying `debias_scores()` eliminates spurious nominal-density inflation across all five `CN/T` quintiles ($r = +0.46 \rightarrow 0.00$) in `< 1 ms`.
+
 ---
 
 ## Automated Testing & Contributing
 
-`flash-l2sca` ships with **46 automated `pytest` unit and regression tests** (~94% statement coverage across `src/flash_l2sca/`) continuously verified on Linux (Python 3.10–3.12), macOS, and Windows via GitHub Actions:
+`flash-l2sca` ships with **69 automated `pytest` unit and regression tests** (>93% statement coverage across `src/flash_l2sca/`) continuously verified on Linux (Python 3.10–3.12), macOS, and Windows via GitHub Actions:
 
 ```bash
 pip install -e ".[dev]"

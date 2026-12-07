@@ -1,8 +1,8 @@
-# From 41 Minutes to 4 Seconds: Rebuilding the Syntactic Complexity Tool L2SCA (Lu, 2010) in Pure Python with Stanford Stanza
+# From 100x+ Speedups to LLM Syntactic Alignment: Rebuilding the Syntactic Complexity Tool L2SCA (Lu, 2010) in Pure Python with Stanford Stanza
 
 ## 1. When 2026 High-Speed GPU Rails Meet a 1900 Steam Locomotive
 
-> **TL;DR**: When evaluating LLM generation, controlling text style, or analyzing English corpora, **L2SCA (Lu, 2010)** is the gold standard for measuring how deep a sentence's syntactic skeleton goes. Yet traditional implementations restart a Java Virtual Machine and read/write temporary files for every single passage, taking **14–41 minutes** to score just 200 short texts. This post introduces **`flash-l2sca`**, a pure-Python + PyTorch heterogeneous batching package built from scratch that compresses 200-passage parsing directly into the **4-second range, achieving a 184–519× speedup**, while maintaining **100% zero-error alignment** with the original rules.
+> **TL;DR**: When evaluating LLM generation, controlling text style, or analyzing English corpora, **L2SCA (Lu, 2010)** is the gold standard for measuring how deep a sentence's syntactic skeleton goes. Yet traditional implementations restart a Java Virtual Machine and read/write temporary files for every single passage, taking **14–41 minutes** to score just 200 short texts. This post introduces **`flash-l2sca`**, a pure-Python + PyTorch heterogeneous batching package built from scratch that compresses 200-passage parsing directly into the **4-second range, achieving a 184–519× speedup**, while maintaining **100% zero-error alignment** with the original rules. Building on this engine, `v0.2.0` further expands into **span-level syntactic microscopy, checkpoint-resumable million-document streaming**, and **bidirectional syntactic profile alignment, GRPO reinforcement-learning rewards, and LLM-as-a-Judge debiasing**.
 
 Large language models have long since become an unavoidable topic across computer science. Yet whenever we sit down to seriously run LLM generation evaluation, controllable style rewriting, or corpus analysis, we quickly realize that counting surface length (Word Count) is far too coarse—after all, an elementary-schooler stringing ten clauses together with `and` in a running log can rack up a high word count too. To genuinely measure the "skeletal depth" of a sentence, **L2SCA**, proposed by Professor Xiaofei Lu (2010) at Penn State University—comprising **9 foundational structural counts** and **14 syntactic complexity indices**—remains the recognized gold standard to this day, and its linguistic design is remarkably elegant.
 
@@ -182,11 +182,70 @@ Under **strictly unified default parameters (`pos_batch_size=1000, batch_size=12
 
 ---
 
-## 5. Engineering Guardrails: 46 Automated "Examiner Functions"
+## 5. Pointing the Microscope at LLMs: Where Does "AI Flavor" Hide at Equal Word Count, and How Do We Debias a Partial Judge?
 
-One thing is feared most when building research tools: silently skewing results while chasing speed, or crashing on the spot when encountering bizarre text. To ensure correctness, we wrote **46 automated unit tests—namely, "examiner functions"**—under the `tests/` directory, empirically covering **`93.8%` of executable statements** in the core codebase. Specifically, statement coverage reaches **`99.0%`** on the grammar-rule module `rules_lu2010.py`, **`97.2%`** on the CLI `cli.py`, and **`100%`** on the structured scorer.
+### Step 1: From a Total-Score Black Box to a Span-Extracting White-Box Microscope
 
-Every time we touch the codebase and run `pytest`, all 46 examiners run in seconds and verify exact ground-truth answers. Here are two concrete examples directly from the test suite:
+Nowadays, plenty of LLM-generated English reeks of unmistakable "AI flavor"—granted, it *is* an AI—and worse still, it harbors stubborn stylistic quirks, especially a fondness for piling up overly complex, wholly unnecessary big words. Relying on legacy L2SCA feels like receiving a hospital checkup sheet that only prints a summary score: it coldly reports `CN = 6` (six complex nominals in the passage) without telling you *which* six phrases went overboard.
+
+In `flash-l2sca`, diagnostic switches stay off by default to keep the output lean; once you enable `include_subcounts=True`, `include_spans=True`, and `include_sentences=True` on demand, the already-parsed constituency trees are traversed in microseconds with virtually zero extra inference latency, turning the black box straight into a transparent white box:
+
+- **Capability 1: 13 fine-grained sub-rule breakdowns and surface span extraction.** You can tell at a glance whether complex nominals (`CN`) come from modifier-heavy noun stacking (`CN1`), `that/wh-` nominal clauses (`CN2`), or gerund/infinitival subjects (`CN3`)—and pull out the exact matched phrases from the original text.
+- **Capability 2: Inter-sentence rhythm dispersion `W_cv` (sentence-length SD / mean sentence length).** Human writers naturally alternate short and long sentences with a breathing cadence, yielding higher `W_cv`; AI outputs tend to march at uniform sentence lengths like a metronome, yielding abnormally low `W_cv`.
+
+Calling it takes just a few lines:
+
+```python
+res = sca.analyze_text(
+    "Honestly, inflation hits groceries first. When fuel prices jump, supermarkets pass higher costs to families. Wages lag.",
+    include_subcounts=True, include_spans=True, include_sentences=True,
+)
+print(res.spans["DC"])                  # Extracts exact clause text: ['When fuel prices jump']
+print(res.sentence_dispersion["W_cv"])  # Sentence-length CV (captures breathing rhythm)
+```
+
+### Step 2: 300 Strictly Length-Matched Public Q&A Pairs Expose Three Syntactic Truths Behind "AI Flavor"
+
+A natural objection arises: *"Could an LLM's higher syntactic indices simply be a byproduct of verbosity—writing longer answers overall?"*
+
+To rule out that confounder completely, we sampled **300 sign-balanced, length-matched English Q&A pairs (300 human answers + 300 ChatGPT answers = 600 real passages)** addressing the exact same prompts from the public **HC3** corpus (Guo et al., 2023). Our control check confirms that **human passages average `W = 148.9` words vs. `147.5` words for the LLM** (effect size `Cohen's d = -0.04`—the LLM answers are actually 1.4 words *shorter* on average, eliminating length inflation as an explanation).
+
+Starting from the exact same word-count baseline, `flash-l2sca` still uncovers **three striking syntactic chasms** between human and LLM prose:
+
+1. **Signature #1 — Collapsed Breathing Rhythm (`W_cv`)**: Human mean **`0.525`** vs. LLM **`0.357`** (**`Cohen's d = -0.95`**, $p = 3.4 \times 10^{-26}$), proving empirically that LLM sentences cluster tightly around uniform lengths and lack human cadence variation.
+2. **A Surprising Discovery — Intra-Sentence "Paired/Triadic Phrase" Compulsion (`CP/T` Coordinate Phrases)**: Human **`0.437`** vs. LLM **`0.709`** (**`Cohen's d = +0.71`**, $p = 1.3 \times 10^{-18}$)! Real data shows LLMs are intensely fixated on assembling neat `"A and B"` or `"X, Y, and Z"` coordinated phrases inside clauses (e.g., *"clear and concise"*), whereas humans prefer linking two independent clauses with conjunctions (giving humans a higher `T/S` instead: `1.138` vs. `1.105`).
+3. **Denser Clausal Embedding and Modified Noun Stacking Across the Board**: Even with slightly fewer total words, the LLM exhibits significantly higher complex T-unit ratios (`CT/T`: `0.656` vs. `0.526`, `d = +0.60`), subordinate clause density (`DC/C`: `0.453` vs. `0.407`, `d = +0.36`), T-unit length (`MLT`: `20.1` vs. `18.5`, `d = +0.31`), and complex nominal density (`CN/T`: `2.03` vs. `1.89`, `d = +0.18`, driven primarily by `CN1` modified noun phrases).
+
+![Length-Matched Human vs. LLM Syntactic Divergence and Judge Complexity-Bias Removal](https://raw.githubusercontent.com/unyuchen/flash-l2sca/main/benchmarks/results/fig5_human_llm_alignment.png)
+
+### Step 3: Bidirectional Profile Alignment, GRPO Reinforcement-Learning Rewards, and Squeezing Water Out of a Biased Judge
+
+Once the syntactic roots of "AI flavor" and "pseudo-academic bluffing" are clear, we built a zero-API-dependency `alignment.py` module directly inside the package to tackle two practical LLM alignment challenges:
+
+1. **Bidirectional Target Profile Alignment (`SyntacticProfile` — Why Rhetorical Parallelism and Poetry Are Never Penalized)**  
+   When incorporating sentence rhythm `W_cv`, we deliberately avoided hard-coding a naive *"higher variance is always better"* rule, instead matching **bidirectionally against the target genre profile's own mean and standard deviation**. Against a conversational Q&A or essay profile (target `W_cv ≈ 0.52`), monotonous boilerplate is penalized; switch the target to a symmetric rhetorical-parallelism or metrical-verse profile (target `W_cv ≈ 0.0`), however, and parallel sentences earn a **`0.925` alignment reward (out of 1.0)**! The package ships with published Lu (2011) WECCL college English benchmarks alongside our calibrated `hc3_human_qa` profile, and its `trl_reward_func` plugs straight into HuggingFace `TRL`'s `GRPOTrainer` as a zero-cost, millisecond-level verifiable rule-based reward (RLVR).
+2. **Squeezing Nominal-Bluffing Inflation Out of LLM Judges (`debias_scores`)**  
+   When an LLM acts as an evaluator (LLM-as-a-Judge), it is easily charmed by high-`CN/T` complex nominal stacking. As shown in the right panel above, grouping the 600 answers into five equal quintiles (`Q1`–`Q5`) from lowest to highest complex nominal density reveals the biased judge's mean score climbing a steep staircase from **`8.63` up to `9.98` (`r = +0.46`)**. Calling `debias_scores()` for ordinary-least-squares residualization preserves genuine content-quality differences across individual answers while **flattening all five quintile means onto a dead-level horizontal line (`9.22`–`9.35`, correlation reduced to `r = 0.00`)**!
+
+```python
+from flash_l2sca import SyntacticAlignmentScorer, debias_scores
+
+# 1. Best-of-N candidate reranking & GRPO reinforcement-learning reward scoring (0.0 ~ 1.0)
+scorer = SyntacticAlignmentScorer("hc3_human_qa", engine=sca, include_rhythm=True)
+ranked = scorer.rank_candidates([candidate_a, candidate_b])  # Picks the candidate closest to target syntax
+# Drop-in GRPO hook: GRPOTrainer(..., reward_funcs=[scorer.trl_reward_func])
+
+# 2. Strip word-count and nominal-stuffing bias from external LLM-as-a-Judge scores
+clean_scores = debias_scores(raw_judge_scores, results, confounders=("W", "CN/T", "MLC", "DC/C"))["debiased_scores"]
+```
+
+---
+
+## 6. Engineering Guardrails: 69 Automated "Examiner Functions"
+
+One thing is feared most when building research tools: silently skewing results while chasing speed or adding new features, or crashing on the spot when encountering bizarre text. To ensure correctness, we wrote **69 automated unit tests—namely, "examiner functions"**—under the `tests/` directory, empirically covering **`95.3%` of executable statements** in the core codebase. Specifically, statement coverage reaches **`100%`** on both the core data contract `schema.py` and structured scorer `scorer.py`, **`97.7%`** on `rules_lu2010.py`, **`97.3%`** on `cli.py`, **`96.3%`** on the streaming corpus engine `corpus.py`, and **`94.4%`** on `alignment.py`.
+
+Every time we touch the codebase and run `pytest`, all 69 examiners run automatically and verify exact ground-truth answers. Here are two concrete examples directly from the test suite:
 
 **Examiner 1: Linguistic Anti-Trap Guard, preventing `and` inside an object clause from being misclassified as an independent backbone**
 
@@ -223,20 +282,21 @@ def test_length_sorted_batch_matches_single_doc_trees_exactly(cpu_engine):
         assert s.trees == b.trees      # Full bracketed constituency trees must match character-for-character
 ```
 
-Beyond these, the 46 examiners also lock down **Oxford-comma phrase coordination (`quickly, and quietly`)**, **full 60-passage / 840-pair golden regression parity against Stanford Tregex**, and **messy LLM outputs in the wild**—including emojis (`🚀🎉`), mixed CJK-English text, raw URLs, Markdown snippets, and empty/whitespace-only responses without ever raising a `ZeroDivisionError`.
+Beyond these, the 69 examiners also lock down **Oxford-comma phrase coordination (`quickly, and quietly`)**, **full 60-passage / 840-pair golden regression parity against Stanford Tregex**, **bidirectional parallelism rhythm protection**, **judge-debiasing orthogonality**, **checkpoint-resumable `.jsonl` streaming**, and **messy LLM outputs in the wild**—including emojis (`🚀🎉`), mixed CJK-English text, raw URLs, Markdown snippets, and empty/whitespace-only responses without ever raising a `ZeroDivisionError`.
 
 ---
 
-## 6. One-Click Deployment Guide & Academic Citation
+## 7. One-Click Deployment Guide & Academic Citation
 
-`flash-l2sca` is now officially live on PyPI and open-sourced under the MIT License—including full source code, 46 automated unit tests, the 60-passage multi-genre benchmark corpus, reproducible ablation scripts, **a single-file zero-setup Google Colab speed-test notebook**, and **an interactive Gradio web app**.
+`flash-l2sca` is now officially live on PyPI and open-sourced under the MIT License—including full source code, 69 automated unit tests, the 60-passage multi-genre benchmark corpus and 600-passage length-matched HC3 Q&A set, reproducible ablation scripts, **a single-file zero-setup Google Colab speed-test notebook**, and **an interactive Gradio web app**.
 
 - **GitHub Repository**: `https://github.com/unyuchen/flash-l2sca`
 - **Official PyPI Page**: `https://pypi.org/project/flash-l2sca/`
-- **One-Line CLI Export to CSV (pass a whole folder of `.txt` essays or a `.jsonl` file—zero code required!)**:
+- **One-Line Streaming CLI Export (pass a whole folder of `.txt` essays or a million-line `.jsonl` corpus—complete with real-time throughput progress bar and checkpoint resume!)**:
   ```bash
-  pip install flash-l2sca
-  flash-l2sca ./your_essays_folder/ --format csv -o l2sca_14_indices.csv
+  pip install -U flash-l2sca
+  flash-l2sca ./your_essays_folder/ --format csv --subcounts --progress -o l2sca_scores.csv
+  flash-l2sca huge_rlhf_corpus.jsonl --format jsonl --progress -o annotated.jsonl
   ```
 - **Launch the Local Interactive Web Demo (paste an English passage to inspect all 14 indices + bracketed trees in milliseconds)**:
   ```bash

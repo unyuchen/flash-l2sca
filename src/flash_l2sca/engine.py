@@ -10,8 +10,17 @@ import stanza
 from stanza.models.common.doc import Document
 import torch
 
-from .rules_lu2010 import SUBCOUNT_KEYS, count_tree_structures, rollup_counts
-from .schema import AnalysisResult, COUNTS, compute_indices
+from .rules_lu2010 import (
+    SPAN_KEYS,
+    SUBCOUNT_KEYS,
+    SUBSPAN_KEYS,
+    count_tree_structures,
+    detokenize_leaves,
+    extract_tree_subspans,
+    rollup_counts,
+    rollup_spans,
+)
+from .schema import AnalysisResult, COUNTS, compute_indices, compute_sentence_dispersion
 from .tree_ops import parse_bracketed_tree, wrap_stanza_tree
 
 
@@ -70,14 +79,19 @@ def analyze_bracketed_trees(
     sentence_ct_floor: bool = False,
     include_subcounts: bool = False,
     include_trees: bool = False,
+    include_spans: bool = False,
+    include_sentences: bool = False,
 ) -> AnalysisResult:
-    """Compute all 9 counts and 14 indices directly from Penn Treebank bracketed tree strings."""
+    """Compute all 9 counts, 14 indices, and optional diagnostics from Penn Treebank bracketed trees."""
     if not bracketed_trees:
         return AnalysisResult(status="missing", reason="empty_trees")
 
     doc_sub = {k: 0 for k in SUBCOUNT_KEYS}
     kept_trees: list[str] = []
+    doc_subspans: dict[str, list[str]] = {k: [] for k in SUBSPAN_KEYS}
+    sent_records: list[dict[str, Any]] = []
 
+    sent_idx = 0
     for tree_str in bracketed_trees:
         s = tree_str.strip()
         if not s:
@@ -94,6 +108,29 @@ def analyze_bracketed_trees(
         if include_trees:
             kept_trees.append(s)
 
+        sent_subspans = extract_tree_subspans(root) if (include_spans or include_sentences) else None
+        if include_spans and sent_subspans is not None:
+            for k in SUBSPAN_KEYS:
+                doc_subspans[k].extend(sent_subspans[k])
+
+        if include_sentences:
+            s_counts = rollup_counts(sub)
+            s_indices, _ = compute_indices(s_counts)
+            s_rec: dict[str, Any] = {
+                "index": sent_idx,
+                "text": detokenize_leaves(root.leaf_words()),
+                "counts": s_counts,
+                "indices": s_indices,
+            }
+            if include_subcounts:
+                s_rec["subcounts"] = dict(sub)
+            if include_spans and sent_subspans is not None:
+                s_rec["spans"] = rollup_spans(sent_subspans)
+            if include_trees:
+                s_rec["tree"] = s
+            sent_records.append(s_rec)
+        sent_idx += 1
+
     counts = rollup_counts(doc_sub)
     if counts["S"] == 0:
         return AnalysisResult(status="missing", reason="no_valid_sentences")
@@ -106,6 +143,10 @@ def analyze_bracketed_trees(
         missing_reasons=missing_reasons,
         subcounts=doc_sub if include_subcounts else None,
         trees=kept_trees if include_trees else None,
+        spans=rollup_spans(doc_subspans) if include_spans else None,
+        subspans=doc_subspans if (include_spans and include_subcounts) else None,
+        sentences=sent_records if include_sentences else None,
+        sentence_dispersion=compute_sentence_dispersion(sent_records) if include_sentences else None,
     )
 
 
@@ -216,6 +257,8 @@ class FlashL2SCA:
         sentence_ct_floor: bool = False,
         include_subcounts: bool = False,
         include_trees: bool = False,
+        include_spans: bool = False,
+        include_sentences: bool = False,
     ) -> list[AnalysisResult]:
         """Sort all sentences across documents by word length, run batched GPU/MPS
         POS + Constituency parsing, and re-aggregate per document.
@@ -255,7 +298,10 @@ class FlashL2SCA:
             sent_pairs = sorted(parsed_by_doc[doc_idx], key=lambda p: p[0])
             doc_sub = {k: 0 for k in SUBCOUNT_KEYS}
             kept_trees: list[str] = []
+            doc_subspans: dict[str, list[str]] | None = {k: [] for k in SUBSPAN_KEYS} if include_spans else None
+            sent_records: list[dict[str, Any]] | None = [] if include_sentences else None
 
+            kept_sent_idx = 0
             for _, sent in sent_pairs:
                 if (
                     drop_punct_only_sentences
@@ -272,8 +318,34 @@ class FlashL2SCA:
                         sub["T1"] = 1 - sub["T2"]
                 for k in SUBCOUNT_KEYS:
                     doc_sub[k] += sub[k]
-                if include_trees:
-                    kept_trees.append(str(sent.constituency))
+
+                tree_str = str(sent.constituency) if include_trees else None
+                if tree_str is not None:
+                    kept_trees.append(tree_str)
+
+                s_subspans = extract_tree_subspans(rich_root) if include_spans else None
+                if doc_subspans is not None and s_subspans is not None:
+                    for k in SUBSPAN_KEYS:
+                        doc_subspans[k].extend(s_subspans[k])
+
+                if sent_records is not None:
+                    s_counts = rollup_counts(sub)
+                    s_indices, _ = compute_indices(s_counts)
+                    s_text = getattr(sent, "text", None) or detokenize_leaves(rich_root.leaf_words())
+                    s_rec: dict[str, Any] = {
+                        "index": kept_sent_idx,
+                        "text": s_text,
+                        "counts": s_counts,
+                        "indices": s_indices,
+                    }
+                    if include_subcounts:
+                        s_rec["subcounts"] = dict(sub)
+                    if s_subspans is not None:
+                        s_rec["spans"] = rollup_spans(s_subspans)
+                    if tree_str is not None:
+                        s_rec["tree"] = tree_str
+                    sent_records.append(s_rec)
+                kept_sent_idx += 1
 
             counts = rollup_counts(doc_sub)
             if counts["S"] == 0 or counts["W"] == 0:
@@ -289,6 +361,12 @@ class FlashL2SCA:
                     missing_reasons=missing_reasons,
                     subcounts=doc_sub if include_subcounts else None,
                     trees=kept_trees if include_trees else None,
+                    spans=rollup_spans(doc_subspans) if doc_subspans is not None else None,
+                    subspans=doc_subspans if (doc_subspans is not None and include_subcounts) else None,
+                    sentences=sent_records,
+                    sentence_dispersion=(
+                        compute_sentence_dispersion(sent_records) if sent_records is not None else None
+                    ),
                 )
             )
         return results
@@ -300,6 +378,8 @@ class FlashL2SCA:
         sentence_ct_floor: bool = False,
         include_subcounts: bool = False,
         include_trees: bool = False,
+        include_spans: bool = False,
+        include_sentences: bool = False,
     ) -> list[AnalysisResult]:
         """Batch-analyze raw English documents using hybrid CPU `bulk_process` tokenization
         followed by length-sorted GPU/MPS `pos + constituency` parsing.
@@ -327,6 +407,8 @@ class FlashL2SCA:
             sentence_ct_floor=sentence_ct_floor,
             include_subcounts=include_subcounts,
             include_trees=include_trees,
+            include_spans=include_spans,
+            include_sentences=include_sentences,
         )
 
     def analyze_text(
@@ -336,6 +418,8 @@ class FlashL2SCA:
         sentence_ct_floor: bool = False,
         include_subcounts: bool = False,
         include_trees: bool = False,
+        include_spans: bool = False,
+        include_sentences: bool = False,
     ) -> AnalysisResult:
         """Analyze a single English text string."""
         return self.analyze_batch(
@@ -343,6 +427,8 @@ class FlashL2SCA:
             sentence_ct_floor=sentence_ct_floor,
             include_subcounts=include_subcounts,
             include_trees=include_trees,
+            include_spans=include_spans,
+            include_sentences=include_sentences,
         )[0]
 
     def analyze_sentences_batch(
@@ -353,6 +439,8 @@ class FlashL2SCA:
         sentence_ct_floor: bool = False,
         include_subcounts: bool = False,
         include_trees: bool = False,
+        include_spans: bool = False,
+        include_sentences: bool = False,
     ) -> list[AnalysisResult]:
         """Batch-analyze pre-segmented documents (e.g., from external `pysbd` segmentation),
         strictly preserving caller-supplied sentence boundaries (`\n\n` under `tokenize_no_ssplit`).
@@ -379,6 +467,8 @@ class FlashL2SCA:
             sentence_ct_floor=sentence_ct_floor,
             include_subcounts=include_subcounts,
             include_trees=include_trees,
+            include_spans=include_spans,
+            include_sentences=include_sentences,
         )
 
     def score_batch_ct(

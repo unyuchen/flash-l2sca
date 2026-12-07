@@ -298,6 +298,97 @@ def rollup_counts(subcounts: dict[str, int]) -> dict[str, int]:
     }
 
 
+SPAN_KEYS: tuple[str, ...] = ("VP", "C", "T", "DC", "CT", "CP", "CN")
+SUBSPAN_KEYS: tuple[str, ...] = (
+    "VP1",
+    "VP2",
+    "C1",
+    "C2",
+    "T1",
+    "T2",
+    "DC",
+    "CT",
+    "CP",
+    "CN1",
+    "CN2",
+    "CN3",
+)
+
+_PTB_TOKEN_UNESCAPE: dict[str, str] = {
+    "-LRB-": "(",
+    "-RRB-": ")",
+    "-LSB-": "[",
+    "-RSB-": "]",
+    "-LCB-": "{",
+    "-RCB-": "}",
+    "``": '"',
+    "''": '"',
+}
+_NO_SPACE_BEFORE: frozenset[str] = frozenset(
+    {".", ",", ";", ":", "!", "?", ")", "]", "}", "%", "-", "–", "—", "n't", "'s", "'re", "'ve", "'ll", "'d", "'m", "'"}
+)
+_NO_SPACE_AFTER: frozenset[str] = frozenset({"(", "[", "{", "$", "#", "-", "–", "—"})
+
+
+def detokenize_leaves(tokens: list[str]) -> str:
+    """Convert Penn Treebank leaf tokens into a clean, natural surface text span."""
+    if not tokens:
+        return ""
+    out: list[str] = []
+    open_quote = False
+    for raw in tokens:
+        tok = _PTB_TOKEN_UNESCAPE.get(raw, raw)
+        if tok == '"':
+            if not open_quote:
+                if out and out[-1] not in _NO_SPACE_AFTER:
+                    out.append(" ")
+                out.append('"')
+                open_quote = True
+            else:
+                out.append('"')
+                open_quote = False
+            continue
+        lower = tok.lower()
+        if not out:
+            out.append(tok)
+        elif (
+            tok in _NO_SPACE_BEFORE
+            or lower in _NO_SPACE_BEFORE
+            or out[-1] in _NO_SPACE_AFTER
+            or (out[-1] == '"' and open_quote)
+        ):
+            out.append(tok)
+        else:
+            out.append(" ")
+            out.append(tok)
+    return "".join(out)
+
+
+def extract_tree_subspans(root: RichNode) -> dict[str, list[str]]:
+    """Extract clean surface-text spans matched by each of the 12 structural sub-patterns."""
+    subspans: dict[str, list[str]] = {k: [] for k in SUBSPAN_KEYS}
+    for node in root.iter_preorder():
+        for name, pred in SUBPATTERN_REGISTRY:
+            if name == "S":
+                continue
+            if pred(node):
+                subspans[name].append(detokenize_leaves(node.leaf_words()))
+    return subspans
+
+
+def rollup_spans(subspans: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Roll up sub-pattern surface spans into the 7 canonical structural span lists."""
+    return {
+        "VP": [*subspans["VP1"], *subspans["VP2"]],
+        "C": [*subspans["C1"], *subspans["C2"]],
+        "T": [*subspans["T1"], *subspans["T2"]],
+        "DC": list(subspans["DC"]),
+        "CT": list(subspans["CT"]),
+        "CP": list(subspans["CP"]),
+        "CN": [*subspans["CN1"], *subspans["CN2"], *subspans["CN3"]],
+    }
+
+
 def explain_tree_matches(root: RichNode) -> dict[str, list[str]]:
     """Return human-readable matched subtrees per sub-pattern for debugging and visualization."""
     matches: dict[str, list[str]] = {name: [] for name, _ in SUBPATTERN_REGISTRY}

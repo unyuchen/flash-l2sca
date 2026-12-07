@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+import math
+from typing import Any, Sequence
 
 # 9 foundational syntactic structure counts defined in Lu (2010, Table 1)
 COUNTS: tuple[str, ...] = ("W", "S", "VP", "C", "T", "DC", "CT", "CP", "CN")
@@ -279,8 +280,66 @@ INDEX_GLOSSARY: dict[str, dict[str, str]] = {
 }
 
 
+SUBCOUNT_GLOSSARY: dict[str, dict[str, str]] = {
+    "VP1": {
+        "name": "Clause-parented Verb Phrase",
+        "tregex": "VP > S|SINV|SQ",
+        "intuition_en": "Main or non-finite verb phrase directly attached to a clause node (excludes stacked auxiliaries).",
+        "intuition_zh": "直接挂在子句节点下的限定或非限定动词短语（避免助动词叠套重复计数）。",
+    },
+    "VP2": {
+        "name": "Inverted Auxiliary/Copula in SQ",
+        "tregex": "MD|VBZ|VBP|VBD > (SQ !< VP)",
+        "intuition_en": "Standalone finite modal or copula in inverted questions lacking an inner VP (e.g., 'Is she ready?').",
+        "intuition_zh": "无内部 VP 的倒装疑问句中的独立情态动词或系动词（如 'Is she ready?'）。",
+    },
+    "C1": {
+        "name": "Finite or Imperative Clause",
+        "tregex": "S|SINV|SQ [> ROOT <, (VP <# VB) | <# MD|VBZ|VBP|VBD | < (VP ...)]",
+        "intuition_en": "Standard finite clause with tensed verb/modal or root-level imperative clause.",
+        "intuition_zh": "含时态动词/情态动词的标准限定子句，或句首祈使句。",
+    },
+    "C2": {
+        "name": "Root Clausal Fragment",
+        "tregex": "FRAG > ROOT !<< C1",
+        "intuition_en": "Standalone root fragment lacking an embedded finite clause.",
+        "intuition_zh": "不含内嵌限定子句的独立根级残缺句片段。",
+    },
+    "T1": {
+        "name": "Standard T-unit",
+        "tregex": "S|SBARQ|SINV|SQ > ROOT | [$-- S|SBARQ|SINV|SQ !>> SBAR|VP]",
+        "intuition_en": "Root clause or coordinated independent clause outside SBAR/VP.",
+        "intuition_zh": "根级独立主句，或未被从句/动词短语包裹的并列独立分句。",
+    },
+    "T2": {
+        "name": "Root Fragment T-unit",
+        "tregex": "FRAG > ROOT !<< T1",
+        "intuition_en": "Standalone root fragment counted as a minimal terminable unit.",
+        "intuition_zh": "独立成句的根级片段 T-unit。",
+    },
+    "CN1": {
+        "name": "Modified Complex NP",
+        "tregex": "NP !> NP [<< JJ|POS|PP|S|VBG | << (NP $++ NP !$+ CC)]",
+        "intuition_en": "Maximal noun phrase with adjectives, possessives, PPs, relative/participial clauses, or appositives.",
+        "intuition_zh": "带形容词、所有格、介词短语、定语/分词从句或同位语修饰的最大名词短语（AI 学术腔最爱堆砌的结构）。",
+    },
+    "CN2": {
+        "name": "Nominal SBAR Clause",
+        "tregex": "SBAR [<# WHNP | <# (IN < That|that|For|for) | <, S] & [$+ VP | > VP]",
+        "intuition_en": "Subject or object nominal clause introduced by that/wh-/for.",
+        "intuition_zh": "充当主语或宾语的 that / wh- / for 名词性从句。",
+    },
+    "CN3": {
+        "name": "Gerund or Infinitival Subject",
+        "tregex": "S < (VP <# VBG|TO) $+ VP",
+        "intuition_en": "Non-finite gerund (-ing) or infinitive (to-do) clause functioning as grammatical subject.",
+        "intuition_zh": "充当句子主语的动名词短语（-ing）或不定式短语（to do）。",
+    },
+}
+
+
 def describe_measure(code: str) -> str:
-    """Return a human-readable bilingual explanation for any of the 9 counts or 14 indices."""
+    """Return a human-readable bilingual explanation for any count, index, or sub-rule."""
     if code in COUNT_GLOSSARY:
         info = COUNT_GLOSSARY[code]
         return (
@@ -296,7 +355,16 @@ def describe_measure(code: str) -> str:
             f"  • EN: {info['intuition_en']}\n"
             f"  • ZH: {info['intuition_zh']}"
         )
-    raise KeyError(f"Unknown L2SCA measure '{code}'. Valid codes: {(*COUNTS, *INDICES)}")
+    if code in SUBCOUNT_GLOSSARY:
+        info = SUBCOUNT_GLOSSARY[code]
+        return (
+            f"[{code}] {info['name']} (Tregex: `{info['tregex']}`)\n"
+            f"  • EN: {info['intuition_en']}\n"
+            f"  • ZH: {info['intuition_zh']}"
+        )
+    raise KeyError(
+        f"Unknown L2SCA measure '{code}'. Valid codes: {(*COUNTS, *INDICES, *SUBCOUNT_GLOSSARY)}"
+    )
 
 # Five theoretical dimensions of syntactic complexity from Lu (2010)
 SYNTAX_GROUPS: dict[str, list[str]] = {
@@ -324,6 +392,51 @@ def compute_indices(counts: dict[str, int]) -> tuple[dict[str, float | None], di
     return indices, missing_reasons
 
 
+DISPERSION_KEYS: tuple[str, ...] = (
+    "W_std",
+    "W_cv",
+    "MLT_std",
+    "MLC_std",
+    "C/T_std",
+    "DC/C_std",
+    "CP/T_std",
+    "CN/T_std",
+)
+
+
+def _sample_std(values: list[float]) -> float:
+    n = len(values)
+    if n < 2:
+        return 0.0
+    mean = sum(values) / n
+    var = sum((x - mean) ** 2 for x in values) / (n - 1)
+    return math.sqrt(var)
+
+
+def compute_sentence_dispersion(sentences: Sequence[dict[str, Any]]) -> dict[str, float]:
+    """Compute sentence-to-sentence rhythm dispersion (burstiness) across a document.
+
+    Higher `W_cv` (coefficient of variation of sentence length) and `*_std` indicate
+    varied human prose rhythm; abnormally low dispersion signals uniform, metronomic
+    sentence generation common in unaligned LLM outputs.
+    """
+    w_vals = [float(s["counts"]["W"]) for s in sentences if s.get("counts")]
+    w_std = _sample_std(w_vals)
+    w_mean = (sum(w_vals) / len(w_vals)) if w_vals else 0.0
+    w_cv = (w_std / w_mean) if w_mean > 0.0 else 0.0
+
+    tracked_indices = ("MLT", "MLC", "C/T", "DC/C", "CP/T", "CN/T")
+    out: dict[str, float] = {"W_std": w_std, "W_cv": w_cv}
+    for idx_key in tracked_indices:
+        vals = [
+            float(s["indices"][idx_key])
+            for s in sentences
+            if s.get("indices") and s["indices"].get(idx_key) is not None
+        ]
+        out[f"{idx_key}_std"] = _sample_std(vals)
+    return out
+
+
 @dataclass(slots=True)
 class AnalysisResult:
     """Structured result for a single document."""
@@ -335,8 +448,18 @@ class AnalysisResult:
     reason: str | None = None
     subcounts: dict[str, int] | None = None
     trees: list[str] | None = None
+    spans: dict[str, list[str]] | None = None
+    subspans: dict[str, list[str]] | None = None
+    sentences: list[dict[str, Any]] | None = None
+    sentence_dispersion: dict[str, float] | None = None
 
-    def to_dict(self, include_subcounts: bool = False, include_trees: bool = False) -> dict[str, Any]:
+    def to_dict(
+        self,
+        include_subcounts: bool | None = None,
+        include_trees: bool | None = None,
+        include_spans: bool | None = None,
+        include_sentences: bool | None = None,
+    ) -> dict[str, Any]:
         if self.status != "ok":
             return {
                 "status": self.status,
@@ -351,8 +474,21 @@ class AnalysisResult:
             "missing_reasons": dict(self.missing_reasons),
             "groups": SYNTAX_GROUPS,
         }
-        if include_subcounts and self.subcounts is not None:
+        show_sub = (self.subcounts is not None) if include_subcounts is None else include_subcounts
+        show_trees = (self.trees is not None) if include_trees is None else include_trees
+        show_spans = (self.spans is not None) if include_spans is None else include_spans
+        show_sents = (self.sentences is not None) if include_sentences is None else include_sentences
+
+        if show_sub and self.subcounts is not None:
             payload["subcounts"] = dict(self.subcounts)
-        if include_trees and self.trees is not None:
+        if show_spans and self.spans is not None:
+            payload["spans"] = {k: list(v) for k, v in self.spans.items()}
+            if show_sub and self.subspans is not None:
+                payload["subspans"] = {k: list(v) for k, v in self.subspans.items()}
+        if show_sents and self.sentences is not None:
+            payload["sentences"] = list(self.sentences)
+            if self.sentence_dispersion is not None:
+                payload["sentence_dispersion"] = dict(self.sentence_dispersion)
+        if show_trees and self.trees is not None:
             payload["trees"] = list(self.trees)
         return payload

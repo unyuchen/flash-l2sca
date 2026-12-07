@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flash-l2sca"
-version = "0.1.1"
+version = "0.2.0"
 description = "Zero-Java, GPU/MPS-batched Python implementation of Lu (2010)'s L2 Syntactic Complexity Analyzer powered by Stanford Stanza."
 readme = "README.md"
 license = "MIT"
@@ -22,6 +22,8 @@ keywords = [
     "constituency-parsing",
     "corpus-linguistics",
     "llm-evaluation",
+    "rlhf",
+    "language-alignment",
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
