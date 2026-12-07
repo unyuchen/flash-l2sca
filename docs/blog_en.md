@@ -22,7 +22,7 @@ On the engineering side, however, this metric suite has gone through three gener
 | **Gen 2: `neosca` GitHub** *(`v0.1+`)* | GPLv3 | Stanza + `PyQt5` desktop GUI | `import` fails without GUI libs | Single-doc serial only | ~31–84 s |
 | **Gen 3: `flash-l2sca` (Ours)** | **MIT** | **Pure Python (`torch` + `stanza` only)** | **Native support (Zero Java / Zero GUI)** | **Hybrid tokenization + global bucketed batching** | **4.00–4.75 s (`42–50 docs/s`)** |
 
-Before walking through the underlying principles, let's first take a quick look at just how convenient it is to call.
+Before walking through the underlying principles, let's first take a quick look at its ease of invocation.
 
 ```python
 from flash_l2sca import FlashL2SCA
@@ -68,7 +68,7 @@ Once placed onto `flash-l2sca`'s two-dimensional scale, however—plotting claus
 
 ---
 
-## 3. Popping the Hood: Issuing a "Family Household Registry" and a "Royal Line of Succession" to Syntax Trees
+## 3. Opening the Hood: Issuing a "Family Household Registry" and a "Royal Line of Succession" to Syntax Trees
 
 When looking at macro-level indices earlier, we used trains as an analogy. Once we pop open the code hood, however, the **Constituency Tree** drawn for us on the GPU by Stanza is essentially an upside-down **extended family tree**.
 
@@ -182,18 +182,18 @@ Under **strictly unified default parameters (`pos_batch_size=1000, batch_size=12
 
 ---
 
-## 5. Pointing the Microscope at LLMs: Where Does "AI Flavor" Hide at Equal Word Count, and How Do We Debias a Partial Judge?
+## 5. Focusing on LLMs: Where Does "AI Flavor" Hide at Equal Word Count, and How Do We Debias a Partial Judge?
 
-### Step 1: From a Total-Score Black Box to a Span-Extracting White-Box Microscope
+### Step 1: From a Total-Score Black Box to a Span-Extracting White Box
 
-Nowadays, plenty of LLM-generated English reeks of unmistakable "AI flavor"—granted, it *is* an AI—and worse still, it harbors stubborn stylistic quirks, especially a fondness for piling up overly complex, wholly unnecessary big words. Relying on legacy L2SCA feels like receiving a hospital checkup sheet that only prints a summary score: it coldly reports `CN = 6` (six complex nominals in the passage) without telling you *which* six phrases went overboard.
+Nowadays, plenty of LLM-generated English carries a strong "AI flavor"—even though it truly is an AI. Moreover, it exhibits stubborn habits in phrasing and sentence construction, particularly a fondness for stacking overly complex yet wholly unnecessary words. Relying on legacy L2SCA feels like receiving a hospital checkup report that only gives a total score, merely telling you `CN = 6`—that there are six complex nominals in the text—without telling you which six phrases they are.
 
-In `flash-l2sca`, diagnostic switches stay off by default to keep the output lean; once you enable `include_subcounts=True`, `include_spans=True`, and `include_sentences=True` on demand, the already-parsed constituency trees are traversed in microseconds with virtually zero extra inference latency, turning the black box straight into a transparent white box:
+In `flash-l2sca`, dedicated diagnostic switches stay off by default to keep the output lean. Once `include_subcounts=True`, `include_spans=True`, and `include_sentences=True` are enabled on demand, the black box is unpacked directly into a transparent white box with virtually zero extra inference latency.
 
-- **Capability 1: 13 fine-grained sub-rule breakdowns and surface span extraction.** You can tell at a glance whether complex nominals (`CN`) come from modifier-heavy noun stacking (`CN1`), `that/wh-` nominal clauses (`CN2`), or gerund/infinitival subjects (`CN3`)—and pull out the exact matched phrases from the original text.
-- **Capability 2: Inter-sentence rhythm dispersion `W_cv` (sentence-length SD / mean sentence length).** Human writers naturally alternate short and long sentences with a breathing cadence, yielding higher `W_cv`; AI outputs tend to march at uniform sentence lengths like a metronome, yielding abnormally low `W_cv`.
+- **Capability 1: 13 low-level sub-rule breakdowns and surface span extraction.** We can immediately distinguish whether complex nominals (`CN`) come from modifier-heavy noun stacking (`CN1`), `that/wh-` nominal clauses (`CN2`), or gerund/infinitival subjects (`CN3`), and extract the matched phrases directly from the original text.
+- **Capability 2: Inter-sentence rhythm dispersion `W_cv` (sentence-length SD / mean sentence length).** Human writers tend to alternate short and long sentences with a natural breathing cadence, yielding higher `W_cv`. AI outputs, by contrast, tend to march at uniform sentence lengths like a metronome, resulting in noticeably lower `W_cv`.
 
-Calling it takes just a few lines:
+Calling it looks like this:
 
 ```python
 res = sca.analyze_text(
@@ -204,28 +204,28 @@ print(res.spans["DC"])                  # Extracts exact clause text: ['When fue
 print(res.sentence_dispersion["W_cv"])  # Sentence-length CV (captures breathing rhythm)
 ```
 
-### Step 2: 300 Strictly Length-Matched Public Q&A Pairs Expose Three Syntactic Truths Behind "AI Flavor"
+### Step 2: Uncovering "AI Flavor" with 300 Strictly Length-Matched Public Q&A Pairs
 
-A natural objection arises: *"Could an LLM's higher syntactic indices simply be a byproduct of verbosity—writing longer answers overall?"*
+Some might wonder: *"Could an LLM's higher syntactic indices simply be because it is wordier and writes longer responses?"*
 
-To rule out that confounder completely, we sampled **300 sign-balanced, length-matched English Q&A pairs (300 human answers + 300 ChatGPT answers = 600 real passages)** addressing the exact same prompts from the public **HC3** corpus (Guo et al., 2023). Our control check confirms that **human passages average `W = 148.9` words vs. `147.5` words for the LLM** (effect size `Cohen's d = -0.04`—the LLM answers are actually 1.4 words *shorter* on average, eliminating length inflation as an explanation).
+To control for this confounding variable, we drew **300 sign-balanced, length-matched English Q&A pairs—comprising 300 human answers + 300 ChatGPT answers, 600 real passages in total**—addressing the exact same questions from the public **HC3** corpus (Guo et al., 2023). Our control check shows **a human mean word count of `W = 148.9` words vs. `147.5` words for the LLM**, with an effect size of `Cohen's d = -0.04`—the LLM responses are actually 1.4 words shorter on average, ruling out length inflation.
 
-Starting from the exact same word-count baseline, `flash-l2sca` still uncovers **three striking syntactic chasms** between human and LLM prose:
+With total word counts nearly identical, `flash-l2sca` identified three differences between humans and LLMs.
 
-1. **Signature #1 — Collapsed Breathing Rhythm (`W_cv`)**: Human mean **`0.525`** vs. LLM **`0.357`** (**`Cohen's d = -0.95`**, $p = 3.4 \times 10^{-26}$), proving empirically that LLM sentences cluster tightly around uniform lengths and lack human cadence variation.
-2. **A Surprising Discovery — Intra-Sentence "Paired/Triadic Phrase" Compulsion (`CP/T` Coordinate Phrases)**: Human **`0.437`** vs. LLM **`0.709`** (**`Cohen's d = +0.71`**, $p = 1.3 \times 10^{-18}$)! Real data shows LLMs are intensely fixated on assembling neat `"A and B"` or `"X, Y, and Z"` coordinated phrases inside clauses (e.g., *"clear and concise"*), whereas humans prefer linking two independent clauses with conjunctions (giving humans a higher `T/S` instead: `1.138` vs. `1.105`).
-3. **Denser Clausal Embedding and Modified Noun Stacking Across the Board**: Even with slightly fewer total words, the LLM exhibits significantly higher complex T-unit ratios (`CT/T`: `0.656` vs. `0.526`, `d = +0.60`), subordinate clause density (`DC/C`: `0.453` vs. `0.407`, `d = +0.36`), T-unit length (`MLT`: `20.1` vs. `18.5`, `d = +0.31`), and complex nominal density (`CN/T`: `2.03` vs. `1.89`, `d = +0.18`, driven primarily by `CN1` modified noun phrases).
+1. **Collapsed Breathing Rhythm (`W_cv`)**: Human mean **`0.525`** vs. LLM **`0.357`**, with an effect size of **`Cohen's d = -0.95`**, $p = 3.4 \times 10^{-26}$. Seen this way, LLM sentence lengths remain highly uniform, lacking the varied cadence of human writing.
+2. **Intra-Sentence "Paired/Triadic Phrase" Compulsion (`CP/T` Coordinate Phrases)**: Human **`0.437`** vs. LLM **`0.709`**, specifically **`Cohen's d = +0.71`**, $p = 1.3 \times 10^{-18}$. Empirical data shows that LLMs fixate on assembling neat `"A and B"` or `"X, Y, and Z"` coordinated phrases inside sentences—for example, *"clear and concise"*. Humans, by contrast, prefer linking two independent clauses with conjunctions, giving humans a higher `T/S` instead: `1.138` vs. `1.105`.
+3. **Denser Clausal Attachment and Modified Noun Stacking Across the Board**: Even with slightly fewer total words, the LLM's complex T-unit ratio (`CT/T`: `0.656` vs. `0.526`, `d = +0.60`), subordinate clause share (`DC/C`: `0.453` vs. `0.407`, `d = +0.36`), T-unit length (`MLT`: `20.1` vs. `18.5`, `d = +0.31`), and complex nominal density (`CN/T`: `2.03` vs. `1.89`, `d = +0.18`, driven mainly by `CN1` modified noun phrases) all remain significantly higher than human prose.
 
 ![Length-Matched Human vs. LLM Syntactic Divergence and Judge Complexity-Bias Removal](https://raw.githubusercontent.com/unyuchen/flash-l2sca/main/benchmarks/results/fig5_human_llm_alignment.png)
 
-### Step 3: Bidirectional Profile Alignment, GRPO Reinforcement-Learning Rewards, and Squeezing Water Out of a Biased Judge
+### Step 3: Bidirectional Syntactic Profile Alignment, GRPO Reinforcement-Learning Rewards, and Judge Debiasing
 
-Once the syntactic roots of "AI flavor" and "pseudo-academic bluffing" are clear, we built a zero-API-dependency `alignment.py` module directly inside the package to tackle two practical LLM alignment challenges:
+Having pinpointed the syntactic roots of "AI flavor" and "pseudo-academic prose," we built a zero-API-dependency `alignment.py` module directly inside the package to solve two practical challenges in LLM alignment.
 
-1. **Bidirectional Target Profile Alignment (`SyntacticProfile` — Why Rhetorical Parallelism and Poetry Are Never Penalized)**  
-   When incorporating sentence rhythm `W_cv`, we deliberately avoided hard-coding a naive *"higher variance is always better"* rule, instead matching **bidirectionally against the target genre profile's own mean and standard deviation**. Against a conversational Q&A or essay profile (target `W_cv ≈ 0.52`), monotonous boilerplate is penalized; switch the target to a symmetric rhetorical-parallelism or metrical-verse profile (target `W_cv ≈ 0.0`), however, and parallel sentences earn a **`0.925` alignment reward (out of 1.0)**! The package ships with published Lu (2011) WECCL college English benchmarks alongside our calibrated `hc3_human_qa` profile, and its `trl_reward_func` plugs straight into HuggingFace `TRL`'s `GRPOTrainer` as a zero-cost, millisecond-level verifiable rule-based reward (RLVR).
-2. **Squeezing Nominal-Bluffing Inflation Out of LLM Judges (`debias_scores`)**  
-   When an LLM acts as an evaluator (LLM-as-a-Judge), it is easily charmed by high-`CN/T` complex nominal stacking. As shown in the right panel above, grouping the 600 answers into five equal quintiles (`Q1`–`Q5`) from lowest to highest complex nominal density reveals the biased judge's mean score climbing a steep staircase from **`8.63` up to `9.98` (`r = +0.46`)**. Calling `debias_scores()` for ordinary-least-squares residualization preserves genuine content-quality differences across individual answers while **flattening all five quintile means onto a dead-level horizontal line (`9.22`–`9.35`, correlation reduced to `r = 0.00`)**!
+1. **Bidirectional Target Profile Alignment (`SyntacticProfile`, Why Rhetorical Parallelism and Poetry Are Never Penalized)**  
+   When introducing sentence rhythm `W_cv`, we deliberately avoided hard-coding a simplistic *"higher variance is always better"* rule, instead matching **bidirectionally against the target genre profile's own mean and standard deviation**. Against a conversational Q&A or essay profile (target `W_cv ≈ 0.52`), monotonous boilerplate is penalized. Switch the target to a symmetric rhetorical-parallelism or metrical-verse profile (target `W_cv ≈ 0.0`), however, and parallel sentences earn a **`0.925` high alignment reward (out of 1.0)**. The package ships with published Lu (2011) WECCL college English benchmarks alongside our `hc3_human_qa` human Q&A baseline, and its `trl_reward_func` plugs directly into HuggingFace `TRL`'s `GRPOTrainer` as a zero-cost, millisecond-level verifiable rule-based reward function (RLVR).
+2. **Debiasing LLM Judges Charmed by "Pseudo-Academic Big Words" (`debias_scores`)**  
+   When an LLM acts as an evaluator (LLM-as-a-Judge), the judge itself is often swayed by high-`CN/T` complex nominal stacking. As shown in the right panel above, grouping the 600 answers into five equal tiers (`Tier 1`–`Tier 5`) from lowest to highest complex nominal density reveals the biased judge's mean score climbing a steep staircase from **`8.63` up to `9.98` (correlation `r = +0.46`)**. Calling `debias_scores()` for ordinary-least-squares residualization preserves genuine content-quality differentiation across individual answers while **flattening all five tier means onto a level horizontal line across `9.22`–`9.35`, reducing big-word correlation to `r = 0.00`**.
 
 ```python
 from flash_l2sca import SyntacticAlignmentScorer, debias_scores
