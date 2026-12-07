@@ -66,6 +66,30 @@ Once placed onto `flash-l2sca`'s two-dimensional scale, however—plotting claus
 
 ![Why Sentence Length != Syntactic Complexity: 2D Genre Fingerprint](https://raw.githubusercontent.com/unyuchen/flash-l2sca/main/benchmarks/results/fig2_accuracy_and_fingerprint.png)
 
+### One-Minute Plain-English Decoder: Nine Building Blocks and Three Division Rulers
+
+Readers encountering tables full of uppercase codes and slash formulas for the first time can easily feel lost. Under the hood, L2SCA performs two simple steps: first it counts nine grammatical building blocks, and then it divides by three structural rulers to measure true density.
+
+First, meet the **nine foundational building-block letters** that form every numerator and denominator:
+
+| Letter | Building Block | Plain-English Meaning | One-Line Concrete Example |
+| :---: | :--- | :--- | :--- |
+| **`W`** | Words | Lexical word count excluding punctuation tokens, which measures raw text volume | `"I went home, and I slept."` has `W = 6` |
+| **`S`** | Sentences | Physical sentences split by `.`, `?`, or `!` | The example above ends with one period, so `S = 1` |
+| **`T`** | T-units | One independent main clause plus every subordinate clause attached to it after cutting compound `and / but / so` clauses apart | The compound example splits into `T = 2`, whereas a `because` sentence stays `T = 1` |
+| **`C`** | Finite Clauses | Minimal clauses containing a tensed verb or modal auxiliary, excluding untensed `to do` infinitives | `"She wanted to leave."` has one tensed verb `wanted`, so `C = 1` |
+| **`DC`** | Dependent Clauses | Subordinate clauses introduced by words like `because`, `although`, `that`, or `which` that cannot stand alone | `"I went home because I was tired."` has `DC = 1` |
+| **`CT`** | Complex T-units | Independent T-units that carry at least one dependent clause `DC` | If one out of two T-units carries a `because` clause, `CT = 1` |
+| **`VP`** | Verb Phrases | Total finite verb predicates together with non-finite `to do` or `-ing` verb actions | `"She wanted to leave."` contains two verb actions, so `VP = 2` |
+| **`CP`** | Coordinate Phrases | Phrase-level `and / or` pairs inside noun, verb, adjective, or adverb phrases rather than whole-clause joins | `"apples and pears"` counts as `1` `CP` |
+| **`CN`** | Complex Nominals | Modifier-packed noun phrases with adjectives, prepositional phrases, relative clauses, or appositives, plus nominal clauses | `"hierarchical phrase-structure representations of written production"` |
+
+Raw counts cannot be compared fairly across passages of different lengths because a thousand-word essay naturally contains more complex nouns than a fifty-word note. Every one of L2SCA's 14 indices therefore uses **division**, governed by **three denominators**:
+
+1. **Dividing by `S` normalizes per punctuated sentence**, covering `MLS = W / S`, `T / S`, and `C / S`. This ruler measures how much material sits inside a single period, which is easily inflated when writers chain short clauses together with `and`. Among these, `T / S` specifically detects run-on compound coordination and equals `1.0` whenever sentences avoid joining multiple independent clauses.
+2. **Dividing by `T` normalizes per independent T-unit**, covering `MLT = W / T`, `C / T`, `DC / T`, `CT / T`, `CP / T`, and `CN / T`. Because it cuts away run-on `and` padding first, this ruler measures the genuine span, clause depth, and noun density of each independent structural unit and serves as the primary workhorse of the framework.
+3. **Dividing by `C` normalizes per minimal finite clause**, covering `MLC = W / C`, `CN / C`, `CP / C`, and `DC / C`. The first three metrics strip away multi-clause nesting bonuses to measure pure within-clause phrasal compression, which is the signature of compact academic prose and formal LLM style, while `DC / C` measures the fraction of all finite clauses that are subordinate and equals `0.5` when one main clause pairs with one dependent clause.
+
 ---
 
 ## 3. Opening the Hood: Issuing a "Family Household Registry" and a "Royal Line of Succession" to Syntax Trees
@@ -204,17 +228,17 @@ print(res.spans["DC"])                  # Extracts exact clause text: ['When fue
 print(res.sentence_dispersion["W_cv"])  # Sentence-length CV (captures breathing rhythm)
 ```
 
-### Step 2: Uncovering "AI Flavor" with 300 Strictly Length-Matched Public Q&A Pairs
+### Step 2: Uncovering "AI Flavor" with 1,000 Strictly Length-Matched Public Q&A Pairs
 
 Some might wonder: *"Could an LLM's higher syntactic indices simply be because it is wordier and writes longer responses?"*
 
-To control for this confounding variable, we drew **300 sign-balanced, length-matched English Q&A pairs—comprising 300 human answers + 300 ChatGPT answers, 600 real passages in total**—addressing the exact same questions from the public **HC3** corpus (Guo et al., 2023). Our control check shows **a human mean word count of `W = 148.9` words vs. `147.5` words for the LLM**, with an effect size of `Cohen's d = -0.04`—the LLM responses are actually 1.4 words shorter on average, ruling out length inflation.
+To control for this confounding variable, we drew **1,000 sign-balanced, length-matched English Q&A pairs comprising 1,000 human answers and 1,000 ChatGPT answers, totaling 2,000 real passages** addressing identical questions from the public **HC3** corpus by Guo et al. in 2023. Our control check shows **a human mean word count of `W = 148.7` words vs. `147.4` words for the LLM**, with an effect size of `Cohen's d = -0.04` where the LLM responses average 1.3 words shorter, ruling out length inflation.
 
-With total word counts nearly identical, `flash-l2sca` identified three differences between humans and LLMs.
+With total word counts nearly identical, `flash-l2sca` identified three clear structural divergences between humans and LLMs.
 
-1. **Collapsed Breathing Rhythm (`W_cv`)**: Human mean **`0.525`** vs. LLM **`0.357`**, with an effect size of **`Cohen's d = -0.95`**, $p = 3.4 \times 10^{-26}$. Seen this way, LLM sentence lengths remain highly uniform, lacking the varied cadence of human writing.
-2. **Intra-Sentence "Paired/Triadic Phrase" Compulsion (`CP/T` Coordinate Phrases)**: Human **`0.437`** vs. LLM **`0.709`**, specifically **`Cohen's d = +0.71`**, $p = 1.3 \times 10^{-18}$. Empirical data shows that LLMs fixate on assembling neat `"A and B"` or `"X, Y, and Z"` coordinated phrases inside sentences—for example, *"clear and concise"*. Humans, by contrast, prefer linking two independent clauses with conjunctions, giving humans a higher `T/S` instead: `1.138` vs. `1.105`.
-3. **Denser Clausal Attachment and Modified Noun Stacking Across the Board**: Even with slightly fewer total words, the LLM's complex T-unit ratio (`CT/T`: `0.656` vs. `0.526`, `d = +0.60`), subordinate clause share (`DC/C`: `0.453` vs. `0.407`, `d = +0.36`), T-unit length (`MLT`: `20.1` vs. `18.5`, `d = +0.31`), and complex nominal density (`CN/T`: `2.03` vs. `1.89`, `d = +0.18`, driven mainly by `CN1` modified noun phrases) all remain significantly higher than human prose.
+1. **Collapsed Breathing Rhythm `W_cv`**: Human mean **`0.519`** vs. LLM **`0.345`**, reaching a large effect size of **`Cohen's d = -1.05`**, $p = 6.7 \times 10^{-97}$. LLM sentence lengths remain highly uniform, lacking the varied cadence of natural human prose.
+2. **Intra-Sentence Paired and Triadic Phrase Habit `CP/T`**: Human **`0.414`** vs. LLM **`0.727`**, yielding **`Cohen's d = +0.79`**, $p = 6.0 \times 10^{-75}$. Empirical data confirms that LLMs routinely assemble neat `"A and B"` or `"X, Y, and Z"` coordinated phrases inside sentences, such as *"clear and concise"*. Humans instead link independent clauses with conjunctions more often, giving humans a higher `T/S` of `1.137` vs. `1.111`.
+3. **Denser Clausal Attachment and Modified Noun Stacking Across the Board**: Even with slightly fewer total words, the LLM scores significantly higher than human answers on complex T-unit share `CT/T` at `0.660` vs. `0.541` with `d = +0.55`, subordinate clause share `DC/C` at `0.456` vs. `0.410` with `d = +0.36`, T-unit length `MLT` at `20.2` vs. `18.4` with `d = +0.33`, and complex nominal density `CN/T` at `2.05` vs. `1.89` with `d = +0.19` driven primarily by `CN1` modified noun phrases.
 
 ![Length-Matched Human vs. LLM Syntactic Divergence and Judge Complexity-Bias Removal](https://raw.githubusercontent.com/unyuchen/flash-l2sca/main/benchmarks/results/fig5_human_llm_alignment.png)
 
@@ -224,8 +248,8 @@ Having pinpointed the syntactic roots of "AI flavor" and "pseudo-academic prose,
 
 1. **Bidirectional Target Profile Alignment (`SyntacticProfile`, Why Rhetorical Parallelism and Poetry Are Never Penalized)**  
    When introducing sentence rhythm `W_cv`, we deliberately avoided hard-coding a simplistic *"higher variance is always better"* rule, instead matching **bidirectionally against the target genre profile's own mean and standard deviation**. Against a conversational Q&A or essay profile (target `W_cv ≈ 0.52`), monotonous boilerplate is penalized. Switch the target to a symmetric rhetorical-parallelism or metrical-verse profile (target `W_cv ≈ 0.0`), however, and parallel sentences earn a **`0.925` high alignment reward (out of 1.0)**. The package ships with published Lu (2011) WECCL college English benchmarks alongside our `hc3_human_qa` human Q&A baseline, and its `trl_reward_func` plugs directly into HuggingFace `TRL`'s `GRPOTrainer` as a zero-cost, millisecond-level verifiable rule-based reward function (RLVR).
-2. **Debiasing LLM Judges Charmed by "Pseudo-Academic Big Words" (`debias_scores`)**  
-   When an LLM acts as an evaluator (LLM-as-a-Judge), the judge itself is often swayed by high-`CN/T` complex nominal stacking. As shown in the right panel above, grouping the 600 answers into five equal tiers (`Tier 1`–`Tier 5`) from lowest to highest complex nominal density reveals the biased judge's mean score climbing a steep staircase from **`8.63` up to `9.98` (correlation `r = +0.46`)**. Calling `debias_scores()` for ordinary-least-squares residualization preserves genuine content-quality differentiation across individual answers while **flattening all five tier means onto a level horizontal line across `9.22`–`9.35`, reducing big-word correlation to `r = 0.00`**.
+2. **Debiasing LLM Judges Charmed by Pseudo-Academic Big Words via `debias_scores`**  
+   When an LLM acts as an evaluator, the judge itself is often swayed by high-`CN/T` complex nominal stacking. As shown in the right panel above, grouping all 2,000 answers into five equal quintile tiers of 400 answers each from lowest to highest complex nominal density reveals the biased judge's mean score climbing a steep staircase from **`8.57` up to `10.11` with correlation `r = +0.52`**. Calling `debias_scores()` for ordinary-least-squares residualization preserves genuine content-quality differentiation across individual answers while **flattening all five tier means onto a level horizontal line across `9.23` to `9.38`, reducing big-word correlation to `r = 0.00`**.
 
 ```python
 from flash_l2sca import SyntacticAlignmentScorer, debias_scores
@@ -288,7 +312,7 @@ Beyond these, the 69 examiners also lock down **Oxford-comma phrase coordination
 
 ## 7. One-Click Deployment Guide & Academic Citation
 
-`flash-l2sca` is now officially live on PyPI and open-sourced under the MIT License—including full source code, 69 automated unit tests, the 60-passage multi-genre benchmark corpus and 600-passage length-matched HC3 Q&A set, reproducible ablation scripts, **a single-file zero-setup Google Colab speed-test notebook**, and **an interactive Gradio web app**.
+`flash-l2sca` is officially live on PyPI and open-sourced under the MIT License, including full source code, 69 automated unit tests, the 60-passage multi-genre benchmark corpus and 2,000-passage length-matched HC3 Q&A set, reproducible ablation scripts, **a single-file zero-setup Google Colab speed-test notebook**, and **an interactive Gradio web app**.
 
 - **GitHub Repository**: `https://github.com/unyuchen/flash-l2sca`
 - **Official PyPI Page**: `https://pypi.org/project/flash-l2sca/`

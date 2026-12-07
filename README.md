@@ -152,7 +152,7 @@ flash-l2sca --text "Although it rained heavily, the students arrived on time."
 
 # Directory or large `.jsonl` -> streaming CSV / JSONL with sub-rules and visual progress bar
 flash-l2sca ./essays_folder/ --format csv --subcounts --progress -o scores.csv
-flash-l2sca benchmarks/data/hc3_length_matched_600.jsonl --format jsonl --progress -o annotated.jsonl
+flash-l2sca benchmarks/data/hc3_length_matched_2000.jsonl --format jsonl --progress -o annotated.jsonl
 ```
 
 ### 6. Interactive Web App (Gradio / Hugging Face Spaces)
@@ -238,15 +238,15 @@ All three representative platforms—personal laptop (`Apple M5`), zero-cost clo
 > **Methodological Note (Tree-Query Equivalence vs. Parser Generation)**:  
 > Given identical Penn Treebank constituency trees, `flash-l2sca` produces mathematically identical counts to Stanford Tregex. End-to-end on raw text, `flash-l2sca` parses sentences with **Stanford Stanza's modern neural constituency parser** (`ptb3-revised_charlm`; Qi et al., 2020) rather than the 2003 Java PCFG parser (Klein & Manning, 2003) bundled in legacy L2SCA. Researchers should keep a **single parser implementation fixed across all experimental conditions** within a study rather than mixing legacy Java PCFG scores with Stanza neural scores.
 
-### 4. Human vs. LLM Syntactic Alignment Case Study (`300` Length-Matched HC3 Pairs)
+### 4. Human vs. LLM Syntactic Alignment Case Study (`1,000` Length-Matched HC3 Pairs)
 
 ![Length-Matched Human vs. LLM Syntactic Divergence and Judge Complexity-Bias Removal](https://raw.githubusercontent.com/unyuchen/flash-l2sca/main/benchmarks/results/fig5_human_llm_alignment.png)
 
-To demonstrate research utility beyond raw speed, `benchmarks/run_alignment_case_study.py` evaluates **300 length-matched question-answering pairs (600 passages total)** from the English **HC3** corpus (Guo et al., 2023), strictly controlling total lexical word count (`Human = 148.9` vs. `LLM = 147.5` words; Cohen's $d = -0.04$):
+To demonstrate research utility beyond raw speed, `benchmarks/run_alignment_case_study.py` evaluates **1,000 length-matched question-answering pairs comprising 2,000 passages** from the English **HC3** corpus by Guo et al. in 2023, strictly controlling total lexical word count (`Human = 148.7` vs. `LLM = 147.4` words; Cohen's $d = -0.04$):
 
-- **Sentence Rhythm Collapse ($d = -0.95$, $p = 3.4 \times 10^{-26}$)**: Even at equal passage length, LLM responses exhibit sharply lower sentence-length dispersion (`W_cv = 0.357` vs. `0.525`), reflecting uniform, metronomic sentence pacing.
-- **Phrase-Coordination & Subordination Inflation**: LLM answers rely heavily on intra-clause phrase coordination (`CP/T`: `0.709` vs. `0.437`, $d = +0.71$, $p = 1.3 \times 10^{-18}$), complex T-units (`CT/T`: $d = +0.60$), subordination (`DC/C`: $d = +0.36$), and modified complex nominals (`CN/T`: $d = +0.18$, $p < 0.01$).
-- **Judge Complexity-Bias Removal**: Applying `debias_scores()` eliminates spurious nominal-density inflation across all five `CN/T` quintiles ($r = +0.46 \rightarrow 0.00$) in `< 1 ms`.
+- **Sentence Rhythm Collapse ($d = -1.05$, $p = 6.7 \times 10^{-97}$)**: Even at equal passage length, LLM responses exhibit sharply lower sentence-length dispersion (`W_cv = 0.345` vs. `0.519`), reflecting uniform, metronomic sentence pacing.
+- **Phrase-Coordination & Subordination Inflation**: LLM answers rely heavily on intra-clause phrase coordination (`CP/T`: `0.727` vs. `0.414`, $d = +0.79$, $p = 6.0 \times 10^{-75}$), complex T-units (`CT/T`: $d = +0.55$), subordination (`DC/C`: $d = +0.36$), T-unit length (`MLT`: $d = +0.33$), and modified complex nominals (`CN/T`: $d = +0.19$, $p = 8.3 \times 10^{-7}$).
+- **Judge Complexity-Bias Removal**: Applying `debias_scores()` across all 2,000 answers eliminates spurious nominal-density inflation across all five `CN/T` quintiles ($r = +0.52 \rightarrow 0.00$) in `< 1 ms`.
 
 ---
 

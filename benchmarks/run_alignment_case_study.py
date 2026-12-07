@@ -1,12 +1,12 @@
 """Reproducible Human vs. LLM Syntactic Alignment & Judge Debiasing Case Study.
 
 Dataset:
-    Length-matched paired subset (300 Human answers + 300 ChatGPT answers = 600 passages)
+    Length-matched paired subset (1,000 Human answers + 1,000 ChatGPT answers = 2,000 passages)
     sampled deterministically from the English Human ChatGPT Comparison Corpus (HC3;
     Guo et al., 2023, https://huggingface.co/datasets/Hello-SimpleAI/HC3, CC-BY-SA 4.0).
 
 Usage:
-    # Step 1 (one-time download if `benchmarks/data/hc3_length_matched_600.jsonl` is absent):
+    # Step 1 (one-time download if `benchmarks/data/hc3_length_matched_2000.jsonl` is absent):
     python benchmarks/run_alignment_case_study.py --download-hc3
 
     # Step 2 (100% offline analysis + figure generation):
@@ -44,7 +44,7 @@ from flash_l2sca import (
 )
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
-DATA_PATH = ROOT_DIR / "benchmarks" / "data" / "hc3_length_matched_600.jsonl"
+DATA_PATH = ROOT_DIR / "benchmarks" / "data" / "hc3_length_matched_2000.jsonl"
 RESULTS_DIR = ROOT_DIR / "benchmarks" / "results"
 REPORT_PATH = RESULTS_DIR / "alignment_case_study.json"
 
@@ -94,7 +94,7 @@ def _is_clean_prose(text: str) -> bool:
     return ascii_ratio >= 0.98
 
 
-def download_length_matched_hc3(target_pairs: int = 300, seed: int = 42) -> Path:
+def download_length_matched_hc3(target_pairs: int = 1000, seed: int = 42) -> Path:
     """Stream HC3 English `all.jsonl` and select `target_pairs` sign-balanced, word-matched Q&A pairs.
 
     Balances pairs with `human_words >= chatgpt_words` and `chatgpt_words > human_words`
@@ -129,7 +129,7 @@ def download_length_matched_hc3(target_pairs: int = 300, seed: int = 42) -> Path
                     continue
                 hw = _lexical_word_count(h_txt)
                 rel_diff = abs(hw - gw) / max(hw, gw)
-                if rel_diff <= 0.05:
+                if rel_diff <= 0.07:
                     if best_pair is None or rel_diff < best_pair[0]:
                         best_pair = (rel_diff, h_txt, hw)
 
@@ -149,7 +149,7 @@ def download_length_matched_hc3(target_pairs: int = 300, seed: int = 42) -> Path
                 else:
                     neg_pool.append(entry)
 
-            if len(pos_pool) >= half * 3 and len(neg_pool) >= half * 3:
+            if len(pos_pool) >= half * 2 and len(neg_pool) >= half * 2:
                 break
 
     rng = random.Random(seed)
@@ -303,7 +303,13 @@ def plot_case_study_figure(
     ax1.set_yticks(y_pos)
     ax1.set_yticklabels(labels, fontsize=10)
     ax1.set_xlabel("Standardized Difference: LLM minus Human (Cohen's d)", fontsize=10.5, color="#1e293b")
-    ax1.set_title("Same Word Count, Different Syntax (300 Q&A Pairs)", fontsize=12.5, fontweight="bold", color="#0f172a", pad=12)
+    ax1.set_title(
+        f"Same Word Count, Different Syntax ({len(comparison['metrics']) and comparison['n_reference']} Q&A Pairs)",
+        fontsize=12.5,
+        fontweight="bold",
+        color="#0f172a",
+        pad=12,
+    )
     _style_axes(ax1, x_grid=True)
 
     d_min, d_max = min(d_vals), max(d_vals)
@@ -378,7 +384,8 @@ def plot_case_study_figure(
     ax2.set_xlim(-0.35, len(qx) - 0.65)
     ax2.set_xticks(qx)
     ax2.set_xticklabels(tier_labels, fontsize=9.4)
-    ax2.set_xlabel("Complex Nominal Density Tier (5 Equal Groups, 120 Answers Each)", fontsize=10.5, color="#1e293b")
+    tier_size = quintile_bins[0]["n"] if quintile_bins else 0
+    ax2.set_xlabel(f"Complex Nominal Density Tier (5 Equal Groups, {tier_size} Answers Each)", fontsize=10.5, color="#1e293b")
     ax2.set_ylabel("Mean Judge Score (±95% CI)", fontsize=10.5, color="#1e293b")
     ax2.set_title("Removing Nominal-Complexity Bias from Judge Scores", fontsize=12.5, fontweight="bold", color="#0f172a", pad=12)
     ax2.legend(frameon=True, facecolor="white", edgecolor="#e2e8f0", fontsize=9.8, loc="upper left")
@@ -475,15 +482,16 @@ def run_case_study(device: str | None = None) -> dict[str, Any]:
             "chatgpt_mean": sum(g_rate) / len(g_rate),
         }
 
-    # Held-out alignment reward check (fit profile on first 150 human answers, evaluate on remaining 150 pairs)
-    train_human = human_res[:150]
-    eval_human = human_res[150:]
-    eval_llm = llm_res[150:]
+    # Held-out alignment reward check (fit profile on first half of human answers, evaluate on second half)
+    split_n = len(human_res) // 2
+    train_human = human_res[:split_n]
+    eval_human = human_res[split_n:]
+    eval_llm = llm_res[split_n:]
     human_profile = SyntacticProfile.from_results(
         train_human,
         name="hc3_human_qa_calibrated",
         include_rhythm=True,
-        citation="Calibrated via flash-l2sca on 150 HC3 English human Q&A passages (Guo et al., 2023).",
+        citation=f"Calibrated via flash-l2sca on {split_n} HC3 English human Q&A passages (Guo et al., 2023).",
     )
     scorer = SyntacticAlignmentScorer(human_profile, engine=engine, include_rhythm=True)
     rew_human = scorer.score_results(eval_human)

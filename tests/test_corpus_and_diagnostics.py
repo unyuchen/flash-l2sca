@@ -265,8 +265,8 @@ def test_analyze_bracketed_trees_whitespace_only_strings():
 def test_hc3_case_study_artifact_integrity():
     report_file = Path(__file__).resolve().parents[1] / "benchmarks" / "results" / "alignment_case_study.json"
     data = json.loads(report_file.read_text(encoding="utf-8"))
-    assert data["dataset"]["n_documents"] == 600
-    assert data["dataset"]["n_pairs"] == 300
+    assert data["dataset"]["n_documents"] == 2000
+    assert data["dataset"]["n_pairs"] == 1000
     assert abs(data["corpus_comparison"]["metrics"]["W"]["cohens_d"]) < 0.08
     assert data["corpus_comparison"]["metrics"]["W_cv"]["cohens_d"] < -0.5
     assert abs(data["debiasing_validation"]["correlations_after"]["CN/T"]) < 1e-4
