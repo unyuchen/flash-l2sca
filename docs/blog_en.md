@@ -1,4 +1,4 @@
-# From 100x+ Speedups to LLM Syntactic Alignment: Rebuilding the Syntactic Complexity Tool L2SCA (Lu, 2010) in Pure Python with Stanford Stanza
+# flash-l2sca: Fast, Fine-Grained Syntactic Complexity Analysis and LLM Alignment
 
 ## 1. When 2026 High-Speed GPU Rails Meet a 1900 Steam Locomotive
 
