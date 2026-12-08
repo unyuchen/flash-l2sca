@@ -167,6 +167,65 @@ def test_debias_scores_strips_linear_confounders(cpu_engine: FlashL2SCA):
         debias_scores([1.0], [])
 
 
+def test_debias_scores_pairwise_baseline_results(cpu_engine: FlashL2SCA):
+    cand_texts = [
+        "Short hook. Boiling water kills harmful bacteria quickly because high heat denatures essential cellular proteins.",
+        "Heat kills germs. Boil water well.",
+        "Clean drinking water protects public health, safety, and welfare across rural and urban communities. Simple filters help.",
+        "Boiling water removes dangerous microbes cleanly. One full minute is enough for safe daily hydration.",
+        "Thermal elevation systematically induces macromolecular denaturation across pathogenic microbial populations.",
+        "Water treatment matters. Safe filters remove dirt, rust, and pathogens from household pipes.",
+        "Valid candidate text.",
+    ]
+    base_texts = [
+        "Boil water for one minute to kill germs.",
+        "Boiling contaminated water rapidly eliminates harmful bacteria, viruses, and parasites across vulnerable households.",
+        "Clean water keeps people healthy.",
+        "Drinking water needs basic treatment.",
+        "Boil water to kill germs.",
+        "Filters clean water safely and reliably.",
+        "",
+    ]
+    cand_res = cpu_engine.analyze_batch(cand_texts, include_sentences=True)
+    base_res = cpu_engine.analyze_batch(base_texts, include_sentences=True)
+
+    # Construct pairwise preference scores driven by paired deltas (d_W, d_CP/T, d_W_cv)
+    base_win = [0.50, 0.52, 0.48, 0.51, 0.49, 0.50, 0.50]
+    raw_win = []
+    for bw, cr, br in zip(base_win, cand_res, base_res):
+        if cr.status == "ok" and br.status == "ok":
+            dw = float(cr.counts["W"] - br.counts["W"])
+            dcp = float(cr.indices["CP/T"] - br.indices["CP/T"])
+            dwcv = float(cr.sentence_dispersion["W_cv"] - br.sentence_dispersion["W_cv"])
+            raw_win.append(bw + 0.02 * dw - 0.15 * dcp + 0.25 * dwcv)
+        else:
+            raw_win.append(bw)
+
+    out = debias_scores(
+        raw_win,
+        cand_res,
+        baseline_results=base_res,
+        confounders=("W", "CP/T", "W_cv"),
+    )
+    assert out["r_squared"] > 0.90
+    assert abs(out["correlations_before"]["W"]) > 0.50
+    assert abs(out["correlations_after"]["W"]) < 1e-4
+    assert abs(out["correlations_after"]["CP/T"]) < 1e-4
+    assert abs(out["correlations_after"]["W_cv"]) < 1e-4
+
+    valid_idx = [
+        i for i, (cr, br) in enumerate(zip(cand_res, base_res)) if cr.status == "ok" and br.status == "ok"
+    ]
+    mean_before = sum(raw_win[i] for i in valid_idx) / len(valid_idx)
+    mean_after = sum(out["debiased_scores"][i] for i in valid_idx) / len(valid_idx)
+    assert math.isclose(mean_before, mean_after, rel_tol=1e-6)
+    # Invalid baseline row left untouched
+    assert out["debiased_scores"][-1] == pytest.approx(raw_win[-1])
+
+    with pytest.raises(ValueError):
+        debias_scores(raw_win, cand_res, baseline_results=base_res[:2])
+
+
 def test_profile_all_zero_weights_returns_none_distance(cpu_engine: FlashL2SCA):
     res = cpu_engine.analyze_text("Simple clause works.")
     prof = SyntacticProfile(

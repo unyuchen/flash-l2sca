@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+title: "flash-l2sca: Fast, Fine-Grained Syntactic Complexity Analysis and LLM Alignment"
+message: "If you use this software in academic research, please cite this repository alongside Lu (2010) and Qi et al. (2020)."
+type: software
+authors:
+  - family-names: Liu
+    given-names: Yuchen
+    orcid: "https://orcid.org/0009-0009-4014-8353"
+    affiliation: "Department of Artificial Intelligence, Faculty of Information Science and Computing, University of Macau, Macau SAR, China"
+  - family-names: Han
+    given-names: Liqun
+    affiliation: "Independent Researcher, China"
+  - family-names: Jin
+    given-names: Gaojie
+    affiliation: "University of Macau, Macau SAR, China"
+repository-code: "https://github.com/unyuchen/flash-l2sca"
+url: "https://pypi.org/project/flash-l2sca/"
+license: MIT
+keywords:
+  - syntactic-complexity
+  - l2sca
+  - stanza
+  - pytorch
+  - corpus-linguistics
+  - llm-evaluation
+  - rlhf
+version: "0.2.2"

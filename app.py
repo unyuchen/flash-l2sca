@@ -1,4 +1,4 @@
-"""Hugging Face Spaces / Gradio interactive v0.2.0 web workbench for `flash-l2sca`."""
+"""Hugging Face Spaces / Gradio interactive v0.2.2 web workbench for `flash-l2sca`."""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ UI_TEXT: dict[str, dict[str, Any]] = {
     "en": {
         "toggle_btn": "中",
         "banner": (
-            "# 🌲 `flash-l2sca v0.2.0` · Syntactic Complexity Microscope & LLM Alignment\n"
+            "# 🌲 `flash-l2sca v0.2.2` · Syntactic Complexity Microscope & LLM Alignment\n"
             "Zero-Java constituency analysis powered by **Stanford Stanza** and pure-Python Lu 2010 tree rules."
         ),
         "accordion": "📖 New to These Letters and Formulas? 30-Second Plain-English Guide",
@@ -109,7 +109,7 @@ UI_TEXT: dict[str, dict[str, Any]] = {
     "zh": {
         "toggle_btn": "EN",
         "banner": (
-            "# 🌲 `flash-l2sca v0.2.0` · 零 Java 句法复杂度显微镜与大模型对齐工作台\n"
+            "# 🌲 `flash-l2sca v0.2.2` · 零 Java 句法复杂度显微镜与大模型对齐工作台\n"
             "基于 **Stanford Stanza** 神经网络句法解析与纯 Python 陆小飞 2010 句法树规则构建。"
         ),
         "accordion": "📖 第一次看这些字母和除法公式？30 秒零基础白话指南",
@@ -738,7 +738,7 @@ CUSTOM_CSS = """
 
 EN_UI = UI_TEXT["en"]
 
-with gr.Blocks(title="flash-l2sca v0.2.0: Syntactic Microscope & LLM Alignment") as demo:
+with gr.Blocks(title="flash-l2sca v0.2.2: Syntactic Microscope & LLM Alignment") as demo:
     lang_state = gr.State("en")
 
     with gr.Row(elem_id="top-bar"):

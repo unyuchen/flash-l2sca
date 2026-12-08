@@ -577,10 +577,16 @@ def debias_scores(
     raw_scores: Sequence[float],
     results: Sequence[AnalysisResult | dict[str, Any]],
     *,
+    baseline_results: Sequence[AnalysisResult | dict[str, Any]] | None = None,
     confounders: Sequence[str] = ("W", "CN/T", "MLC", "DC/C"),
     ridge: float = 1e-6,
 ) -> dict[str, Any]:
     """Strip linear length & syntactic-complexity bluffing bias from judge or reward scores.
+
+    Supports both pointwise scores (`baseline_results=None`, regressing on `results` features)
+    and pairwise preference/win-probability scores (`baseline_results` provided, regressing on
+    paired deltas `feature(results[i]) - feature(baseline_results[i])`, as in AlpacaEval 2.0
+    or Chatbot Arena).
 
     Fits standardized ridge/OLS regression `y = b0 + sum_j b_j * z_j + e` across valid items
     and returns mean-preserving residualized scores `mean(y) + e`, standardized regression
@@ -589,6 +595,8 @@ def debias_scores(
     """
     if len(raw_scores) != len(results):
         raise ValueError("raw_scores and results must have identical length.")
+    if baseline_results is not None and len(baseline_results) != len(results):
+        raise ValueError("baseline_results and results must have identical length.")
     n_total = len(raw_scores)
     if n_total == 0:
         return {
@@ -600,7 +608,15 @@ def debias_scores(
         }
 
     dicts = [_as_dict_result(r) for r in results]
-    valid_rows: list[int] = [i for i, d in enumerate(dicts) if d.get("status") == "ok"]
+    base_dicts = [_as_dict_result(r) for r in baseline_results] if baseline_results is not None else None
+    if base_dicts is None:
+        valid_rows: list[int] = [i for i, d in enumerate(dicts) if d.get("status") == "ok"]
+    else:
+        valid_rows = [
+            i
+            for i, (d, bd) in enumerate(zip(dicts, base_dicts))
+            if d.get("status") == "ok" and bd.get("status") == "ok"
+        ]
     if len(valid_rows) < 3 or not confounders:
         return {
             "debiased_scores": [float(s) for s in raw_scores],
@@ -620,7 +636,14 @@ def debias_scores(
     raw_cols: dict[str, list[float]] = {}
 
     for c_key in confounders:
-        col_raw: list[float | None] = [_extract_feature_value(dicts[i], c_key) for i in valid_rows]
+        if base_dicts is None:
+            col_raw: list[float | None] = [_extract_feature_value(dicts[i], c_key) for i in valid_rows]
+        else:
+            col_raw = []
+            for i in valid_rows:
+                v_cand = _extract_feature_value(dicts[i], c_key)
+                v_base = _extract_feature_value(base_dicts[i], c_key)
+                col_raw.append((v_cand - v_base) if (v_cand is not None and v_base is not None) else None)
         present = [v for v in col_raw if v is not None]
         if len(present) < 2:
             continue

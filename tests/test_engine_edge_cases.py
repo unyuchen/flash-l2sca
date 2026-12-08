@@ -90,6 +90,32 @@ def test_offline_cache_detection_and_env_override(tmp_path, monkeypatch):
     assert resolve_model_dir() == str(tmp_path.resolve())
 
 
+def test_resolve_model_dir_detects_stanza_default_cache(tmp_path, monkeypatch):
+    import inspect
+    import flash_l2sca.engine as eng
+
+    # 1) FlashL2SCA must default to auto_download=True for fresh PyPI installs
+    sig = inspect.signature(FlashL2SCA.__init__)
+    assert sig.parameters["auto_download"].default is True
+
+    # 2) Simulate a PyPI install where neither env var, repo cache, nor ~/stanza_resources exists,
+    #    but Stanza >=1.15 placed models in its platform default cache directory.
+    stanza_cache = tmp_path / "stanza_1_15_cache"
+    stanza_cache.mkdir()
+    (stanza_cache / "resources.json").write_text("{}", encoding="utf-8")
+
+    monkeypatch.delenv("STANZA_RESOURCES_DIR", raising=False)
+    monkeypatch.setattr(eng, "_stanza_default_model_dir", lambda: stanza_cache)
+    monkeypatch.setattr(eng.Path, "home", staticmethod(lambda: tmp_path / "empty_home"))
+    # Point __file__ inside an empty temp site-packages dir so repo_cache does not exist
+    fake_engine_file = tmp_path / "site-packages" / "flash_l2sca" / "engine.py"
+    fake_engine_file.parent.mkdir(parents=True)
+    fake_engine_file.write_text("", encoding="utf-8")
+    monkeypatch.setattr(eng, "__file__", str(fake_engine_file))
+
+    assert resolve_model_dir() == str(stanza_cache.resolve())
+
+
 def test_top_level_convenience_functions(monkeypatch, cpu_engine: FlashL2SCA):
     import flash_l2sca as pkg
 

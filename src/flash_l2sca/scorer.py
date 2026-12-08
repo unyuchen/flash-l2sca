@@ -7,7 +7,7 @@ from typing import Any, Sequence
 from .engine import FlashL2SCA
 from .schema import AnalysisResult, DENOMINATORS, INDICES, SYNTAX_GROUPS
 
-SCORER_ADAPTER_VERSION = "flash-l2sca-0.2.0"
+SCORER_ADAPTER_VERSION = "flash-l2sca-0.2.2"
 
 
 class StructuredSyntaxScorer:

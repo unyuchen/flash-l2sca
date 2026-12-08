@@ -246,13 +246,19 @@ To demonstrate research utility beyond raw speed, `benchmarks/run_alignment_case
 
 - **Sentence Rhythm Collapse ($d = -1.05$, $p = 6.7 \times 10^{-97}$)**: Even at equal passage length, LLM responses exhibit sharply lower sentence-length dispersion (`W_cv = 0.345` vs. `0.519`), reflecting uniform, metronomic sentence pacing.
 - **Phrase-Coordination & Subordination Inflation**: LLM answers rely heavily on intra-clause phrase coordination (`CP/T`: `0.727` vs. `0.414`, $d = +0.79$, $p = 6.0 \times 10^{-75}$), complex T-units (`CT/T`: $d = +0.55$), subordination (`DC/C`: $d = +0.36$), T-unit length (`MLT`: $d = +0.33$), and modified complex nominals (`CN/T`: $d = +0.19$, $p = 8.3 \times 10^{-7}$).
-- **Judge Complexity-Bias Removal**: Applying `debias_scores()` across all 2,000 answers eliminates spurious nominal-density inflation across all five `CN/T` quintiles ($r = +0.52 \rightarrow 0.00$) in `< 1 ms`.
+- **Real AlpacaEval 2.0 Judge Debiasing (`13` Models, `8,808` Clean Prose Pairs)**: Parsing `11,270` public AlpacaEval 2.0 responses (~25 min total on Apple Silicon MPS, zero failures) and applying pairwise `debias_scores(..., baseline_results=...)` compresses raw `5.3×` GPT-4-Turbo win-rate inflation (`8.4% -> 44.7%`, within-model `r = +0.36`) to zero linear confounder correlation (`r = 0.00`) while preserving the exact `22.8%` pooled mean win rate. Even after controlling for model fixed effects, word count `W`, and Markdown formatting (lists, headings, bold spans, newlines), syntactic features remain highly significant ($F = 5.23$, $p = 8.5 \times 10^{-5}$; `CN/T` +, `CP/T` −, `W_cv` +).
+
+### 5. 13-Model AlpacaEval 2.0 Syntactic DNA & Per-Model Judge Debiasing
+
+![Syntactic DNA of 14 LLMs and Per-Model Judge Confounder Removal](https://raw.githubusercontent.com/unyuchen/flash-l2sca/main/benchmarks/results/fig6_alpacaeval2_13models_showcase.png)
+
+See the full per-model syntactic breakdown and statistical report in [docs/alpacaeval2_13models_report.md](https://github.com/unyuchen/flash-l2sca/blob/main/docs/alpacaeval2_13models_report.md) (machine-readable summary in `benchmarks/results/alpacaeval2_13models_summary.json`).
 
 ---
 
 ## Automated Testing & Contributing
 
-`flash-l2sca` ships with **69 automated `pytest` unit and regression tests** (>93% statement coverage across `src/flash_l2sca/`) continuously verified on Linux (Python 3.10–3.12), macOS, and Windows via GitHub Actions:
+`flash-l2sca` ships with **71 automated `pytest` unit and regression tests** (>95% statement coverage across `src/flash_l2sca/`) continuously verified on Linux (Python 3.10–3.12), macOS, and Windows via GitHub Actions:
 
 ```bash
 pip install -e ".[dev]"

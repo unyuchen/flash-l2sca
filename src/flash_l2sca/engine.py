@@ -56,8 +56,21 @@ def _has_cached_en_models(dir_path: str | Path | None) -> bool:
     )
 
 
+def _stanza_default_model_dir() -> Path | None:
+    """Return Stanza's version-specific default model directory when available."""
+    try:
+        from stanza.resources import common as stanza_common
+
+        raw_dir = getattr(stanza_common, "DEFAULT_MODEL_DIR", None)
+        if raw_dir:
+            return Path(raw_dir).expanduser()
+    except Exception:
+        return None
+    return None
+
+
 def resolve_model_dir(model_dir: str | Path | None = None) -> str | None:
-    """Resolve Stanza model directory, preferring explicit path, env var, repo cache, or home cache."""
+    """Resolve Stanza model directory, preferring explicit path, env var, repo cache, Stanza default cache, or legacy home cache."""
     if model_dir is not None:
         return str(Path(model_dir).expanduser().resolve())
     env_dir = os.environ.get("STANZA_RESOURCES_DIR")
@@ -67,6 +80,10 @@ def resolve_model_dir(model_dir: str | Path | None = None) -> str | None:
     repo_cache = Path(__file__).resolve().parents[2] / ".stanza_resources"
     if (repo_cache / "resources.json").is_file():
         return str(repo_cache)
+    # Check Stanza's own default cache directory (e.g., ~/Library/Caches/stanza/<ver>/resources on Stanza >=1.15)
+    stanza_default = _stanza_default_model_dir()
+    if stanza_default is not None and (stanza_default / "resources.json").is_file():
+        return str(stanza_default.resolve())
     home_cache = Path.home() / "stanza_resources"
     if (home_cache / "resources.json").is_file():
         return str(home_cache)
@@ -165,7 +182,7 @@ class FlashL2SCA:
         device: str | None = None,
         batch_size: int | None = None,
         model_dir: str | Path | None = None,
-        auto_download: bool = False,
+        auto_download: bool = True,
         max_chunk_sentences: int = 512,
         pos_batch_size: int | None = None,
     ) -> None:
@@ -174,6 +191,8 @@ class FlashL2SCA:
         Args:
             batch_size: Constituency-parser batch size in sentences. `None` picks a per-device default.
             pos_batch_size: POS-tagger batch size in sentences. `None` uses `DEFAULT_POS_BATCH_SIZE`.
+            auto_download: Automatically download English Stanza models on first run if not cached locally.
+                Pass `False` on air-gapped compute nodes to strictly forbid network requests.
         """
         os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
         self.device = resolve_device(device)
@@ -184,6 +203,7 @@ class FlashL2SCA:
         self.batch_size = batch_size
         self.pos_batch_size = pos_batch_size
         self.max_chunk_sentences = max(batch_size, max_chunk_sentences)
+        self.auto_download = auto_download
         self.model_dir = resolve_model_dir(model_dir)
 
         pipeline_kwargs: dict[str, Any] = {
@@ -202,7 +222,11 @@ class FlashL2SCA:
 
         self.pipeline = stanza.Pipeline(**pipeline_kwargs)
         if self.model_dir is None:
-            self.model_dir = resolve_model_dir(None)
+            pipeline_dir = getattr(self.pipeline, "dir", None)
+            if pipeline_dir and _has_cached_en_models(pipeline_dir):
+                self.model_dir = str(Path(pipeline_dir).expanduser().resolve())
+            else:
+                self.model_dir = resolve_model_dir(None)
         self._cpu_tok_pipeline: stanza.Pipeline | None = None
         self._no_ssplit_tokenizer: stanza.Pipeline | None = None
 
@@ -227,7 +251,7 @@ class FlashL2SCA:
             }
             if self.model_dir is not None:
                 kwargs["dir"] = self.model_dir
-            if _has_cached_en_models(self.model_dir):
+            if not self.auto_download or _has_cached_en_models(self.model_dir):
                 kwargs["download_method"] = None
             self._cpu_tok_pipeline = stanza.Pipeline(**kwargs)
         return self._cpu_tok_pipeline
@@ -244,7 +268,7 @@ class FlashL2SCA:
             }
             if self.model_dir is not None:
                 kwargs["dir"] = self.model_dir
-            if _has_cached_en_models(self.model_dir):
+            if not self.auto_download or _has_cached_en_models(self.model_dir):
                 kwargs["download_method"] = None
             self._no_ssplit_tokenizer = stanza.Pipeline(**kwargs)
         return self._no_ssplit_tokenizer
