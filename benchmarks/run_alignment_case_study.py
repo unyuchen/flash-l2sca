@@ -280,7 +280,7 @@ def plot_case_study_figure(
     if alpacaeval_summary is None and ALPACAEVAL_SUMMARY_PATH.is_file():
         alpacaeval_summary = json.loads(ALPACAEVAL_SUMMARY_PATH.read_text(encoding="utf-8"))
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.6, 5.0), dpi=300)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.2, 4.2), dpi=300)
     fig.patch.set_facecolor("white")
 
     # Panel (a): Length-Matched Human vs. LLM Syntactic Divergence
@@ -308,24 +308,24 @@ def plot_case_study_figure(
         for item in present_rows
     ]
 
-    bars = ax1.barh(y_pos, d_vals, height=0.62, color=colors, alpha=0.88, edgecolor="none")
+    bars = ax1.barh(y_pos, d_vals, height=0.66, color=colors, alpha=0.88, edgecolor="none")
     ax1.axvline(0.0, color="#475569", linewidth=1.1)
     ax1.set_yticks(y_pos)
-    ax1.set_yticklabels(labels, fontsize=10)
-    ax1.set_xlabel("Standardized Difference: LLM minus Human (Cohen's d)", fontsize=10.5, color="#1e293b")
+    ax1.set_yticklabels(labels, fontsize=9.8)
+    ax1.set_xlabel("Standardized Difference: LLM minus Human (Cohen's d)", fontsize=10.2, color="#1e293b")
     ax1.set_title(
         f"(a) Same Word Count, Different Syntax ({comparison['n_reference']:,} HC3 Pairs)",
-        fontsize=12.0,
+        fontsize=11.4,
         fontweight="bold",
         color="#0f172a",
-        pad=12,
+        pad=8,
     )
     _style_axes(ax1, x_grid=True)
 
     d_min, d_max = min(d_vals), max(d_vals)
     span = max(d_max - d_min, 1.0)
-    ax1.set_xlim(d_min - 0.28 * span, d_max + 0.28 * span)
-    ax1.set_ylim(-0.65, len(present_rows) + 0.35)
+    ax1.set_xlim(d_min - 0.23 * span, d_max + 0.23 * span)
+    ax1.set_ylim(-0.55, len(present_rows) + 0.30)
     for bar, val in zip(bars, d_vals):
         offset = 0.03 * span if val >= 0 else -0.03 * span
         ha = "left" if val >= 0 else "right"
@@ -415,17 +415,17 @@ def plot_case_study_figure(
         )
         all_y_lo = min(m - c for m, c in zip(raw_means + cln_means, raw_cis + cln_cis))
         all_y_hi = max(m + c for m, c in zip(raw_means + cln_means, raw_cis + cln_cis))
-        y_pad = max((all_y_hi - all_y_lo) * 0.36, 4.5)
+        y_pad = max((all_y_hi - all_y_lo) * 0.28, 3.8)
         ax2.set_ylim(0.0, all_y_hi + y_pad)
-        ax2.set_xlim(-0.35, len(qx) - 0.65)
+        ax2.set_xlim(-0.26, len(qx) - 0.74)
         ax2.set_xticks(qx)
-        ax2.set_xticklabels(tier_labels, fontsize=9.6)
+        ax2.set_xticklabels(tier_labels, fontsize=9.4)
         tier_size = bins[0]["n"]
-        ax2.set_xlabel(f"Length + Syntax Confounder Quintile ({tier_size:,} Pairs / Tier)", fontsize=10.5, color="#1e293b")
-        ax2.set_ylabel("GPT-4-Turbo Win Probability (%, ±95% CI)", fontsize=10.5, color="#1e293b")
+        ax2.set_xlabel(f"Length + Syntax Confounder Quintile ({tier_size:,} Pairs / Tier)", fontsize=10.2, color="#1e293b")
+        ax2.set_ylabel("GPT-4-Turbo Win Probability (%, ±95% CI)", fontsize=10.2, color="#1e293b")
         ax2.set_title(
             f"(b) Real AlpacaEval 2.0 Judge Debiasing ({alpacaeval_summary['n_models']} Models, N={alpacaeval_summary['n_pairs']:,})",
-            fontsize=11.8, fontweight="bold", color="#0f172a", pad=12,
+            fontsize=11.4, fontweight="bold", color="#0f172a", pad=8,
         )
         ax2.legend(frameon=True, facecolor="white", edgecolor="#e2e8f0", fontsize=8.8, loc="upper left")
         ax2.text(
@@ -451,7 +451,7 @@ def plot_case_study_figure(
 
     _style_axes(ax2, y_grid=True)
 
-    plt.tight_layout(pad=1.8)
+    plt.tight_layout(pad=0.8)
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     png_out = RESULTS_DIR / "fig5_human_llm_alignment.png"
     svg_out = RESULTS_DIR / "fig5_human_llm_alignment.svg"

@@ -46,12 +46,12 @@ Because of this latency and deployment friction, automated LLM alignment and eva
 
 Table 1 contrasts `flash-l2sca` with the original L2SCA [@lu2010automatic] and `NeoSCA` [@tan2024neosca] across licensing, headless compatibility, and measured 200-passage throughput. Complementary toolkits such as TAASSC [@kyle2016taassc] target fine-grained usage-based and dependency-based indices; `flash-l2sca` focuses specifically on faithful, permissive-licensed, GPU-batched Penn Treebank L2SCA computation and LLM alignment integration.
 
-| Toolkit | License | Dependencies | Headless GPU Server? | Batched GPU/MPS? | 200-Passage Time |
-| :--- | :---: | :--- | :---: | :---: | :---: |
-| Original L2SCA | GPL | Java JVM + 2003 Parser | Requires JDK | No, CPU serial | ~14–41 min |
-| `neosca`, PyPI `0.0.55` | GPLv3 | `JPype1` + Java JVM | Fails without JDK | No, JVM serial | ~1.5–7.5 min |
-| `neosca`, GitHub `v0.1+` | GPLv3 | Stanza + `PyQt5` GUI | Fails without X11/Qt | Single-doc only | ~31–84 s |
-| **`flash-l2sca` (Ours)** | **MIT** | **`torch` + `stanza` only** | **Yes, Zero Java/GUI** | **Yes, Bucketed** | **4.00–4.75 s** |
+| Toolkit | License | Core Runtime | Headless? | GPU Batched? | 200-Doc Time |
+| :---------------- | :-----: | :------------------- | :---------: | :-------------: | :----------: |
+| Original L2SCA | GPL | Java + 2003 Parser | Needs JDK | No (serial) | ~14–41 min |
+| `neosca` (PyPI) | GPLv3 | `JPype1` + Java | Needs JDK | No (serial) | ~1.5–7.5 min |
+| `neosca` (GitHub) | GPLv3 | Stanza + `PyQt5` | Fails (GUI) | No (1-doc) | ~31–84 s |
+| **`flash-l2sca`** | **MIT** | **`torch` + `stanza`** | **Yes** | **Yes (bucket)** | **4.00–4.75 s** |
 
 # Software Design and Empirical Validation
 
@@ -63,7 +63,7 @@ Table 1 contrasts `flash-l2sca` with the original L2SCA [@lu2010automatic] and `
 
 Evaluating neural constituency parsing in `engine.py` reveals that naive single-document GPU execution yields almost zero speedup over resident CPU, taking `83.97 s` vs. `86.26 s` on Apple M5 for `N = 200`. `flash-l2sca` resolves this through two systems optimizations: offloading Stanza's `1.1 MB` character-level tokenizer to CPU `bulk_process`, which delivers `14.2×` faster tokenization, and flattening sentences across all documents to sort globally by word length before micro-batching at the Pareto knee of `pos_batch_size=1000` and `batch_size=128`, which eliminates **84.3% of `<PAD>` slots** from `8,223` down to `1,291` pad tokens with **zero parse-tree drift**.
 
-![Cross-platform 200-passage throughput across Apple M5, Colab Tesla T4, and NVIDIA L4 under unified defaults.\label{fig:speed}](../benchmarks/results/fig1_ablation_speedup.png)
+![Cross-platform 200-passage throughput across Apple M5, Colab Tesla T4, and NVIDIA L4 under unified defaults.\label{fig:speed}](../benchmarks/results/fig1_ablation_speedup.png){ width=86% }
 
 As shown in \autoref{fig:speed}, `flash-l2sca` processes `200` passages in `4.61 s` (`43.4 docs/s`, `184×`) on Apple M5, `4.75 s` (`42.1 docs/s`, `519×`) on a Colab Tesla T4, and `4.00 s` (`50.0 docs/s`, `463×`) on an NVIDIA L4, with a peak CUDA footprint of `1,132 MB`.
 

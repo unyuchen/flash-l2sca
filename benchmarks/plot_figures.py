@@ -68,7 +68,7 @@ def plot_fig1_speed() -> list[Path]:
 
     reports.sort(key=_hw_order)
 
-    fig, ax = plt.subplots(figsize=(8.0, 4.6), dpi=300)
+    fig, ax = plt.subplots(figsize=(7.4, 3.65), dpi=300)
     fig.patch.set_facecolor("white")
 
     def _en_hw(r: dict) -> str:
@@ -83,7 +83,7 @@ def plot_fig1_speed() -> list[Path]:
 
     hw_labels = [_en_hw(r) for r in reports]
     x = np.arange(len(reports))
-    w = 0.17
+    w = 0.195
 
     tiers = [
         ("Legacy Subprocess (Java)", "#cbd5e1", lambda r: float(r["tiers"]["tier1_subprocess_cold"]["docs_per_sec"])),
@@ -92,7 +92,7 @@ def plot_fig1_speed() -> list[Path]:
         ("flash-l2sca Batched (Ours)", "#10b981", lambda r: float(r["tiers"]["tier4_accel_bucketed_batch64"]["200"]["docs_per_sec"])),
     ]
 
-    max_y = 62.0
+    max_y = 58.0
     for i, (label, color, getter) in enumerate(tiers):
         vals = [getter(r) for r in reports]
         edge = "#059669" if i == 3 else "#94a3b8"
@@ -147,36 +147,33 @@ def plot_fig1_speed() -> list[Path]:
 
     style_clean_axes(ax, y_grid_only=True)
     ax.set_xticks(x)
-    ax.set_xticklabels(hw_labels, fontsize=10.8, fontweight="bold")
+    ax.set_xticklabels(hw_labels, fontsize=10.5, fontweight="bold")
+    ax.set_xlim(-0.48, len(reports) - 0.52)
     ax.set_ylim(0, max_y)
-    ax.set_ylabel("Speed (documents / sec)", fontsize=11.0, fontweight="bold", color="#1e293b", labelpad=8)
+    ax.set_ylabel("Speed (documents / sec)", fontsize=10.8, fontweight="bold", color="#1e293b", labelpad=6)
 
     leg = ax.legend(
         loc="lower center",
-        bbox_to_anchor=(0.5, 1.02),
+        bbox_to_anchor=(0.5, 1.01),
         ncol=2,
         frameon=True,
         facecolor="#f8fafc",
         edgecolor="#e2e8f0",
-        fontsize=10.0,
+        fontsize=9.5,
+        columnspacing=1.4,
+        handletextpad=0.6,
     )
     leg.get_frame().set_linewidth(0.9)
 
-    fig.suptitle(
-        "Parsing Speed on 200 Passages (Higher is Faster)",
-        fontsize=14.0,
+    ax.set_title(
+        "Parsing Speed on 200 Passages  (Unified Defaults · Peak CUDA: 1.13 GB)",
+        fontsize=12.0,
         fontweight="bold",
         color="#0f172a",
-        y=0.98,
-    )
-    ax.set_title(
-        "Unified default settings  |  Peak GPU memory: 1.13 GB",
-        fontsize=10.0,
-        color="#64748b",
-        pad=50,
+        pad=38,
     )
 
-    fig.tight_layout(rect=(0, 0, 1, 0.93))
+    fig.tight_layout(pad=0.6)
     saved: list[Path] = []
     for ext in ("png", "svg"):
         out = RESULTS_DIR / f"fig1_ablation_speedup.{ext}"
