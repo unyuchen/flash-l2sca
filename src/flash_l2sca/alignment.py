@@ -223,6 +223,13 @@ class SyntacticProfile:
 
 # Published literature benchmarks from Lu (2011, TESOL Quarterly, 45(1), 36-62, WECCL timed argumentative essays).
 # Only exact published digits are included (no extrapolated values).
+# Methodological Note on Parser Provenance:
+#   - `lu2011_weccl_level1..3` report historical means/SDs published by Lu (2011) using the 2003
+#     Stanford Java PCFG parser; treat them as approximate pedagogical reference anchors when
+#     comparing against Stanza-parsed texts.
+#   - `hc3_human_qa` is calibrated natively with `flash-l2sca` (Stanza neural constituency parser).
+#     For controlled downstream experiments, prefer Stanza-native presets or fit a domain-matched
+#     profile directly via `SyntacticProfile.from_results(...)`.
 PRESET_PROFILES: dict[str, SyntacticProfile] = {
     "lu2011_weccl_level1": SyntacticProfile(
         name="lu2011_weccl_level1",
@@ -371,7 +378,13 @@ def list_preset_profiles() -> list[str]:
 
 
 def get_preset_profile(name: str) -> SyntacticProfile:
-    """Retrieve a built-in `SyntacticProfile` by name."""
+    """Retrieve a built-in `SyntacticProfile` by name.
+
+    Note: `hc3_human_qa` is natively calibrated on Stanza constituency parses via `flash-l2sca`,
+    whereas `lu2011_weccl_level1..3` reproduce historical Lu (2011) statistics computed with the
+    legacy 2003 PCFG parser. For strict controlled comparisons, keep a single parser fixed by
+    using `hc3_human_qa` or fitting custom profiles via `SyntacticProfile.from_results()`.
+    """
     if name not in PRESET_PROFILES:
         raise KeyError(f"Unknown preset profile '{name}'. Available presets: {list_preset_profiles()}")
     return PRESET_PROFILES[name]
@@ -588,10 +601,11 @@ def debias_scores(
     paired deltas `feature(results[i]) - feature(baseline_results[i])`, as in AlpacaEval 2.0
     or Chatbot Arena).
 
-    Fits standardized ridge/OLS regression `y = b0 + sum_j b_j * z_j + e` across valid items
-    and returns mean-preserving residualized scores `mean(y) + e`, standardized regression
-    weights `standardized_betas`, explained bias variance `r_squared`, and before/after
-    Pearson correlations with each confounder.
+    Fits in-sample standardized ridge/OLS regression `y = b0 + sum_j b_j * z_j + e` across valid
+    items and returns mean-preserving residualized scores `mean(y) + e`, standardized regression
+    weights `standardized_betas`, explained bias variance `r_squared`, and before/after in-sample
+    Pearson correlations with each confounder. Note that unconstrained linear residualization on
+    bounded `[0, 1]` probabilities may occasionally place extreme outliers slightly outside `[0, 1]`.
     """
     if len(raw_scores) != len(results):
         raise ValueError("raw_scores and results must have identical length.")

@@ -8,6 +8,8 @@
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://github.com/unyuchen/flash-l2sca/blob/main/pyproject.toml)
 [![Backend: PyTorch + Stanza](https://img.shields.io/badge/Backend-PyTorch%20%2B%20Stanza-orange.svg)](https://stanfordnlp.github.io/stanza/)
 
+> **Documentation**: [Full API & CLI Reference](docs/API_REFERENCE.md) · [13-Model AlpacaEval 2.0 Report](docs/alpacaeval2_13models_report.md) · [JOSS Manuscript](paper/paper.md) · [Contributing](CONTRIBUTING.md)
+
 `flash-l2sca` is a clean-room **MIT-licensed** pure-Python toolkit that computes all **9 foundational structural counts**, **14 syntactic complexity indices**, **13 Tregex sub-rule diagnostics**, and **sentence-rhythm dispersion metrics** based on **Xiaofei Lu's (2010) L2 Syntactic Complexity Analyzer (L2SCA)**—without Java, `JPype`, subprocess spawning, or temporary disk files.
 
 Designed for **high-throughput corpus linguistics, LLM stylistic alignment, Best-of-N reranking, and RLHF / GRPO verifiable rewards**, `flash-l2sca` keeps a single neural constituency pipeline resident on the accelerator (~390 MB of model weights; **1.13 GB peak on CUDA** during 200-document batches) and processes **200 multi-sentence passages in 4.00 s on an NVIDIA L4, 4.61 s on an Apple M5 laptop, and 4.75 s on a free Colab Tesla T4 (184×–519× faster than per-document subprocess invocation)**.

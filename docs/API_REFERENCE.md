@@ -1,0 +1,240 @@
+# `flash-l2sca` Complete API, Schema & CLI Reference (`v0.2.2`)
+
+This document provides the complete technical reference for `flash-l2sca`: installation and air-gapped model caching, all 9 counts, 14 syntactic complexity indices, 13 Tregex sub-rules, 8 sentence-rhythm dispersion metrics, Python APIs across `engine`, `corpus`, `alignment`, and `scorer`, CLI flags, and methodological guardrails.
+
+---
+
+## 1. Installation, Model Cache Discovery & Device Selection
+
+### 1.1 Installation
+
+```bash
+pip install -U flash-l2sca
+
+# Optional extras
+pip install "flash-l2sca[dev]"    # pytest, pytest-cov
+pip install "flash-l2sca[bench]"  # scipy, matplotlib, pandas, requests
+pip install "flash-l2sca[demo]"   # gradio>=4.0.0
+```
+
+- **Python**: `>= 3.10` (tested continuously on Linux Python 3.10–3.12, macOS, and Windows).
+- **Core Runtime Dependencies**: `torch>=2.0.0` and `stanza>=1.8.0` only (zero Java/JVM, zero desktop GUI libraries).
+
+### 1.2 Offline & Air-Gapped Stanza Model Cache Resolution
+
+On first use, `FlashL2SCA(auto_download=True)` (the default in `v0.2.2+`) automatically downloads ~390 MB of Stanza English `tokenize`, `pos`, and `constituency` weights (`ptb3-revised_charlm`). `resolve_model_dir()` searches local directories in strict priority order:
+
+1. Explicit `model_dir` argument passed to `FlashL2SCA(model_dir=...)`
+2. Environment variable `STANZA_RESOURCES_DIR`
+3. Repository-local `.stanza_resources/` (when running from a source checkout)
+4. Stanza's platform default cache (`stanza.resources.common.DEFAULT_MODEL_DIR`, e.g., `~/Library/Caches/stanza/<ver>/resources` on Stanza 1.15+)
+5. Legacy `~/stanza_resources/`
+
+Whenever English models are already present in the resolved directory, `flash-l2sca` automatically passes `download_method=None` to skip redundant GitHub `resources.json` HTTP checks. On air-gapped compute clusters, pre-copy the cache directory, export `STANZA_RESOURCES_DIR=/path/to/stanza_resources`, and pass `FlashL2SCA(auto_download=False)` to strictly forbid network calls.
+
+### 1.3 Accelerator Resolution
+
+`resolve_device(device=None)` selects the fastest available backend in order: **`mps` -> `cuda` -> `cpu`**, and sets `PYTORCH_ENABLE_MPS_FALLBACK=1` by default on macOS Apple Silicon.
+
+---
+
+## 2. Complete Metric & Diagnostic Schema
+
+### 2.1 Nine Foundational Structural Counts (`COUNTS`)
+
+| Code | Name | Definition & Underlying Lu (2010) Tree Rule |
+| :---: | :--- | :--- |
+| `W` | Words | Non-punctuation preterminal leaves matching `^[A-Z]+\$?$` excluding `()—–-` tokens |
+| `S` | Sentences | Root sentence trees (`ROOT !> __`) |
+| `VP` | Verb Phrases | Finite and non-finite verb phrases without double-counting stacked auxiliaries (`VP1 + VP2`) |
+| `C` | Clauses | Finite clauses (`S\|SINV\|SQ` headed by finite verb/modal or imperatives) plus root fragments (`C1 + C2`) |
+| `T` | T-units | Minimal terminable units: main clause plus all attached subordinate clauses (`T1 + T2`) |
+| `DC` | Dependent Clauses | Subordinate clauses (`SBAR < C1`) |
+| `CT` | Complex T-units | T-units dominating at least one dependent clause (`T1 << DC`) |
+| `CP` | Coordinate Phrases | Phrase-level coordination (`ADJP\|ADVP\|NP\|VP < CC`) |
+| `CN` | Complex Nominals | Modified maximal NPs, nominal clauses, and gerund/infinitive subjects (`CN1 + CN2 + CN3`) |
+
+### 2.2 Fourteen Syntactic Complexity Indices (`INDICES` & `SYNTAX_GROUPS`)
+
+| Dimension (`SYNTAX_GROUPS`) | Index | Formula | Interpretation |
+| :--- | :---: | :---: | :--- |
+| `unit_length` | `MLS` | `W / S` | Mean length of sentence |
+| | `MLT` | `W / T` | Mean length of T-unit (immune to `and`-chained independent clauses) |
+| | `MLC` | `W / C` | Mean length of clause (intra-clause phrasal compression) |
+| `sentence_structure` | `C/S` | `C / S` | Clauses per sentence |
+| | `T/S` | `T / S` | T-units per sentence (sentence-level coordination index) |
+| | `C/T` | `C / T` | Clauses per T-unit |
+| | `VP/T` | `VP / T` | Verb phrases per T-unit |
+| `subordination` | `DC/C` | `DC / C` | Dependent clauses per clause (`[0, 1]`) |
+| | `DC/T` | `DC / T` | Dependent clauses per T-unit |
+| | `CT/T` | `CT / T` | Complex T-units per T-unit (`[0, 1]`) |
+| `coordination` | `CP/T` | `CP / T` | Coordinate phrases per T-unit |
+| | `CP/C` | `CP / C` | Coordinate phrases per clause |
+| `complex_nominals` | `CN/T` | `CN / T` | Complex nominals per T-unit |
+| | `CN/C` | `CN / C` | Complex nominals per clause |
+
+- **Zero-Denominator Safety**: If any denominator is `0`, `res.indices[k]` returns `None` and `res.missing_reasons[k]` records `"zero_denominator_<DEN>"` (never raising `ZeroDivisionError`).
+
+### 2.3 Sub-Rule Diagnostics (`include_subcounts=True`) & Spans (`include_spans=True`)
+
+- `res.subcounts` exposes all 14 sub-pattern counts (`W, S, VP1, VP2, C1, C2, T1, T2, DC, CT, CP, CN1, CN2, CN3`; `EXTRA_SUBCOUNT_COLUMNS` lists the 9 sub-rules `VP1..CN3`).
+- `res.spans` returns detokenized surface strings matched by each top-level construct (`VP, C, T, DC, CT, CP, CN`).
+- Enabling **both** `include_spans=True` and `include_subcounts=True` additionally populates `res.subspans` (`CN1` vs `CN2` vs `CN3`, etc.).
+
+### 2.4 Inter-Sentence Rhythm Dispersion (`include_sentences=True`)
+
+Populates `res.sentences` (per-sentence counts/indices) and `res.sentence_dispersion` (`DISPERSION_KEYS`):
+- `W_std`: Sample standard deviation of per-sentence word counts (`0.0` when `S <= 1`)
+- `W_cv`: Coefficient of variation `W_std / mean(W)` capturing sentence-length burstiness / cadence
+- `MLT_std`, `MLC_std`, `C/T_std`, `DC/C_std`, `CP/T_std`, `CN/T_std`: Per-sentence index standard deviations
+
+---
+
+## 3. Python API Reference
+
+### 3.1 Top-Level Convenience Functions
+
+```python
+from flash_l2sca import analyze_text, analyze_batch, describe_measure
+
+doc_dict = analyze_text(
+    "I went home because I was tired.",
+    include_subcounts=True,
+    include_spans=True,
+    include_sentences=True,
+)
+batch_dicts = analyze_batch(["First text.", "Second text."], include_sentences=True)
+print(describe_measure("CN/T"))
+```
+
+### 3.2 Resident Batched Engine (`FlashL2SCA`)
+
+```python
+from flash_l2sca import FlashL2SCA
+
+sca = FlashL2SCA(
+    device=None,             # None -> mps -> cuda -> cpu
+    batch_size=None,         # None -> 128 on cuda/mps, 64 on cpu
+    model_dir=None,          # Optional local Stanza directory
+    auto_download=True,      # Auto-download English models on first run; pass False on air-gapped nodes
+    max_chunk_sentences=512,
+    pos_batch_size=None,     # None -> 1000
+)
+
+res = sca.analyze_text("Short hook. When fuel prices jump, supermarkets pass higher costs to families.", include_sentences=True)
+results = sca.analyze_batch(["Passage A.", "Passage B."], include_subcounts=True, include_sentences=True)
+preseg = sca.analyze_sentences_batch([["Sent 1.", "Sent 2 because reason."]], include_sentences=True)
+ct_scores = sca.score_batch_ct(["I went home, and I slept.", "I went home because I was tired."])  # [1.0, 2.0]
+```
+
+### 3.3 `AnalysisResult` Dataclass Contract
+
+```python
+@dataclass(slots=True)
+class AnalysisResult:
+    status: str                                  # "ok" or "missing"
+    counts: dict[str, int] | None
+    indices: dict[str, float | None] | None
+    missing_reasons: dict[str, str]
+    reason: str | None                           # Populated when status == "missing"
+    subcounts: dict[str, int] | None
+    trees: list[str] | None
+    spans: dict[str, list[str]] | None
+    subspans: dict[str, list[str]] | None
+    sentences: list[dict[str, Any]] | None
+    sentence_dispersion: dict[str, float] | None
+
+    def to_dict(self) -> dict[str, Any]: ...
+```
+
+### 3.4 Offline Bracketed-Tree Engine (Zero Stanza / Zero GPU)
+
+```python
+from flash_l2sca import analyze_bracketed_trees, explain_tree_matches, parse_bracketed_tree
+
+tree_str = "(ROOT (S (NP (PRP I)) (VP (VBD slept)) (. .)))"
+res = analyze_bracketed_trees([tree_str], include_subcounts=True, include_spans=True)
+matches = explain_tree_matches(parse_bracketed_tree(tree_str))
+```
+
+### 3.5 Corpus Streaming, Resumable `.jsonl`, DataFrames & HuggingFace Datasets (`corpus.py`)
+
+```python
+from flash_l2sca import iter_corpus, stream_jsonl, results_to_records, results_to_dataframe, make_hf_map_fn
+
+for doc_id, res in iter_corpus(items, engine=sca, chunk_size=512, include_sentences=True, progress=True):
+    pass
+
+stats = stream_jsonl(
+    "rollouts.jsonl",
+    "annotated_rollouts.jsonl",
+    engine=sca,
+    text_key="text",
+    id_key="id",
+    chunk_size=512,
+    resume=True,             # Skips IDs already present in output JSONL
+    include_subcounts=True,
+    include_sentences=True,
+    progress=True,
+)
+
+rows = results_to_records(results, doc_ids=ids, include_subcounts=True, include_dispersion=True)
+df = results_to_dataframe(results, doc_ids=ids, backend="pandas")  # or backend="polars"
+hf_ds = hf_ds.map(make_hf_map_fn(engine=sca, text_column="response", include_rhythm=True), batched=True, batch_size=512)
+```
+
+### 3.6 Syntactic Profile Alignment, Best-of-N, TRL GRPO Rewards & Judge Debiasing (`alignment.py`)
+
+```python
+from flash_l2sca import (
+    SyntacticProfile,
+    SyntacticAlignmentScorer,
+    list_preset_profiles,
+    get_preset_profile,
+    rank_candidates,
+    compare_corpora,
+    debias_scores,
+)
+
+# 1) Built-in profiles: "hc3_human_qa" (Stanza-calibrated), "lu2011_weccl_level1..3" (legacy PCFG benchmarks)
+print(list_preset_profiles())
+custom_profile = SyntacticProfile.from_results(ref_results, name="custom_target", include_rhythm=True)
+
+# 2) Best-of-N reranking & HuggingFace TRL GRPOTrainer reward adapter
+scorer = SyntacticAlignmentScorer("hc3_human_qa", engine=sca, include_rhythm=True, temperature=1.0)
+ranked = scorer.rank_candidates([cand_1, cand_2, cand_3])
+rewards = scorer.trl_reward_func([[{"role": "assistant", "content": "Clear explanation."}]])
+
+# 3) Corpus-level syntactic divergence report (Cohen's d, mean diff)
+diff_report = compare_corpora(human_results, llm_results, reference_label="human", candidate_label="llm")
+
+# 4) Pointwise OR pairwise (`baseline_results`) judge confounder residualization
+pointwise_deb = debias_scores(raw_scores, cand_results, confounders=("W", "CN/T", "MLC", "DC/C"))
+pairwise_deb = debias_scores(
+    raw_win_probs,
+    cand_results,
+    baseline_results=base_results,  # Pairwise feature deltas (cand - base) for AlpacaEval / Arena
+    confounders=("W", "CN/T", "CP/T", "DC/C", "MLC", "W_cv"),
+)
+```
+
+---
+
+## 4. Command-Line Interface (`flash-l2sca`)
+
+```bash
+flash-l2sca --text "Although it rained heavily, the students arrived on time."
+flash-l2sca ./essays_dir/ --format csv --subcounts --progress -o l2sca_scores.csv
+flash-l2sca rollouts.jsonl --format jsonl --subcounts --sentences --progress -o annotated.jsonl
+```
+
+Flags: `--text/-t`, `--output/-o`, `--format {json,csv,jsonl}`, `--device {mps,cuda,cpu}`, `--batch-size`, `--chunk-size`, `--subcounts`, `--spans`, `--sentences`, `--trees`, `--progress`.
+
+---
+
+## 5. Methodological Notes & Integration Best Practices
+
+1. **Do Not Mix Parser Generations**: `flash-l2sca` uses Stanford Stanza's neural constituency parser (`ptb3-revised_charlm`) rather than the 2003 Java PCFG parser. Keep a single parser fixed across all conditions in an experiment. Note that preset profiles `lu2011_weccl_level1..3` report historical Lu (2011) PCFG statistics as pedagogical anchors; for controlled Stanza-based alignment, use `"hc3_human_qa"` or fit custom targets via `SyntacticProfile.from_results()`.
+2. **In-Sample Linear Orthogonalization in `debias_scores()`**: `debias_scores()` performs in-sample ridge/OLS residualization (`mean(y) + e`), which guarantees near-zero in-sample linear correlation with specified confounders while preserving the exact mean score. On bounded `[0, 1]` probabilities, unconstrained linear residuals for extreme outliers may occasionally step slightly outside `[0, 1]`.
+3. **Reuse One `FlashL2SCA` Instance**: Instantiate `FlashL2SCA()` once outside loops and pass batches of 128–512 passages to maximize cross-document length-bucketing throughput.
+4. **Filter Non-Prose & Single-Sentence Items When Studying Rhythm**: Code-only or punctuation-only inputs safely return `status="missing"`. Single-sentence passages (`S == 1`) deterministically have `W_cv == 0.0`; filter to multi-sentence English prose (`S >= 2`) when analyzing sentence-length dispersion.

@@ -11,7 +11,9 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 authors = [
-    { name = "flash-l2sca Contributors" },
+    { name = "Yuchen Liu" },
+    { name = "Liqun Han" },
+    { name = "Gaojie Jin" },
 ]
 keywords = [
     "nlp",
@@ -48,6 +50,8 @@ dev = [
 bench = [
     "scipy>=1.11.0",
     "matplotlib>=3.8.0",
+    "pandas>=2.0.0",
+    "requests>=2.28.0",
 ]
 demo = [
     "gradio>=4.0.0",

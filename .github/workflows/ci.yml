@@ -97,6 +97,6 @@ jobs:
           print(f"Stanza English models ready at {model_dir}")
           PY
 
-      - name: Run 46 automated unit & regression tests with coverage
+      - name: Run automated unit & regression test suite with coverage
         run: |
           python -m pytest --cov=flash_l2sca --cov-report=term-missing -v

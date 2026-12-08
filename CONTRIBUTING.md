@@ -38,7 +38,7 @@ python -m pip install -e ".[bench,demo]"
 
 ## 3. Running the Test Suite & Coverage
 
-`flash-l2sca` is guarded by **46 automated `pytest` unit and regression tests** covering tree-pointer primitives (`tree_ops.py`), Collins (1999) head percolation (`head_rules.py`), all 12 Lu (2010) Tregex sub-patterns (`rules_lu2010.py`), 60-passage golden parity (`r = 1.0000`), length-sorted batch equivalence (`engine.py`), messy real-world inputs, and CLI CSV/JSON export (`cli.py`).
+`flash-l2sca` is guarded by **71 automated `pytest` unit and regression tests** covering tree-pointer primitives (`tree_ops.py`), Collins (1999) head percolation (`head_rules.py`), all 12 Lu (2010) Tregex sub-patterns (`rules_lu2010.py`), 60-passage golden parity (`r = 1.0000`), length-sorted batch equivalence and Stanza cache discovery (`engine.py`), corpus streaming (`corpus.py`), syntactic alignment and pointwise/pairwise judge debiasing (`alignment.py`), messy real-world inputs, and CLI CSV/JSON/JSONL export (`cli.py`).
 
 Run the full suite locally before opening a pull request:
 
