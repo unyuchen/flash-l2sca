@@ -1,18 +1,20 @@
-# Measuring the Syntactic DNA and Judge Debiasing of 13 Major LLMs (11,270 Real Responses) with flash-l2sca
+# Measuring the Syntactic DNA and Judge Debiasing of 13 Major LLMs with flash-l2sca
 
-> **TL;DR**: In the previous [flash-l2sca technical blog post](https://unyuchen.github.io/blog/flash-l2sca/), we sped up L2SCA syntactic complexity analysis by 184–519× and added a judge-debiasing helper `debias_scores()`. Back then, however, we only demonstrated it on simulated scores—effectively writing our own exam and grading it ourselves. With the **`v0.2.2`** update, we ran a real-world stress test by pulling Stanford **AlpacaEval 2.0**'s publicly released evaluation logs across **13 major LLMs spanning OpenAI, Anthropic, Meta, Mistral, Qwen, Google, and RLAIF/DPO families—11,270 real responses and real GPT-4-Turbo judge logs in total**—and parsed every single one on a MacBook Air in 25 minutes with zero errors. Across **8,808 clean multi-sentence English prose pairs**, a consistent cross-model pattern emerged: **even after stripping out both word-count differences and Markdown formatting (bullet lists, bolding, headings, and newlines), the GPT-4-Turbo judge still shows a statistically significant preference for denser complex nominals (`CN/T` +) and varied sentence-length rhythm (`W_cv` +), while penalizing rigid phrase-level coordination (`CP/T` −)**.
+> **TL;DR**: In the previous [flash-l2sca technical blog post](https://unyuchen.github.io/blog/flash-l2sca/), we sped up L2SCA syntactic complexity analysis by 184–519× and implemented a judge-debiasing interface `debias_scores()`. Back then, however, we only demonstrated it on simulated scores, which amounted to writing our own exam and grading it ourselves. With the **`v0.2.2`** update, we ran a stress test pulling Stanford **AlpacaEval 2.0**'s publicly released evaluation logs across **13 major LLMs spanning OpenAI, Anthropic, Meta, Mistral, Qwen, Google, and RLAIF/DPO families—11,270 real responses and real GPT-4-Turbo judge logs in total**—and parsed every single one on a MacBook Air in 25 minutes with zero errors. Across **8,808 clean multi-sentence English prose pairs**, a consistent cross-model pattern emerged: **even after stripping out both word-count differences and Markdown formatting (bullet lists, bolding, headings, and newlines), the GPT-4-Turbo judge still exhibits significant syntactic preferences—favoring denser complex nominals (`CN/T` +) and varied sentence-length rhythm (`W_cv` +), while penalizing rigid phrase-level coordination (`CP/T` −)**.
 
 ---
 
-## 1. Finding Fault with Myself: Moving Beyond Paper Exercises
+## 1. Moving Beyond Paper Exercises
 
-After finishing `flash-l2sca v0.2.0`, I stepped back to review my own validation experiments—and a quiet sense of unease crept in.
+After finishing `flash-l2sca v0.2.0`, lingering doubts remained in my mind.
 
 In the earlier case study, to demonstrate that `debias_scores()` could strip away a judge's preference for "pseudo-academic prose," we constructed a synthetic judge score biased toward complex nominals (`CN/T`) on the HC3 corpus, then regressed `CN/T` back out with linear regression—watching the correlation `r` drop neatly from `+0.52` to `0.00`.
 
-Yet there is an obvious fatal flaw here: **"If you synthesize a score linearly correlated with `CN/T` and then use linear regression to subtract `CN/T`, isn't `r` returning to `0.00` a mathematical tautology? Put into a real-world LLM-as-a-Judge pipeline, can this toolkit actually survive contact with reality?"**
+Yet there is a fatal flaw here: **"If you synthesize a score linearly correlated with `CN/T` and then use linear regression to subtract `CN/T`, isn't `r` returning to `0.00` a mathematical tautology? Put into a real-world LLM-as-a-Judge pipeline, can this toolkit actually survive contact with reality?"**
 
-So I decided to throw out synthetic scores altogether and go straight to the most classic open-source real-world benchmark: **Stanford AlpacaEval 2.0** (Dubois et al., 2024).
+To be clear upfront: under in-sample OLS residualization, **having `r = 0.00` *after* debiasing is indeed an algebraic identity**; what requires real-world empirical testing is **whether production LLM judges actually exhibit significant syntactic bias *before* debiasing (`r_before != 0`)**, rather than inventing a synthetic illness just to cure it.
+
+So I decided to drop the simulated scores and turn to the classic real-world open-source benchmark: **Stanford AlpacaEval 2.0** (Dubois et al., 2024).
 
 Fortunately, Stanford has already open-sourced the full per-example evaluation logs graded by the **GPT-4-Turbo judge (`weighted_alpaca_eval_gpt4_turbo`)** on GitHub. Every single prompt records:
 - The baseline response (`output_1`: `gpt4_1106_preview`)
@@ -21,7 +23,7 @@ Fortunately, Stanford has already open-sourced the full per-example evaluation l
 
 ---
 
-## 2. Three Plot Twists in Practice: Real Findings Across 13 Models (11,270 Long Passages)
+## 2. Plot Twists in Practice: Real Findings Across 13 Models
 
 Once the environment was ready, we pulled **13 mainstream models spanning 7 major model families** locally and ran an end-to-end stress test on an ordinary MacBook Air:
 - **Total parsed**: `13 × 805` (challengers) + `805` (the `gpt4_1106_preview` baseline parsed once and cached) = **11,270 real long responses**, averaging ~280–350 words and ~18–23 sentences each.
@@ -37,17 +39,17 @@ The moment we switched to **pairwise deltas—challenger minus baseline (`d_W = 
 
 Even more counterintuitively, I had originally guessed the judge loved complex nominals (`CN/T`) most, yet in the univariate Llama-3 check `d_CN/T` sat right around `0`. Instead, the newly added **inter-sentence rhythm dispersion (`d_W_cv`)** surged to **`r = +0.184` (`p = 0.0025`)** even on **strictly length-matched pairs** (`N = 269`, mean word difference just `-0.02` words).
 
-### Twist 2: Is High `W_cv` Just an Artifact of Markdown Lists and Short Headings?
-Popping champagne at halftime is a cardinal sin—text also carries a strong "formatting effect," whereas we want to isolate the true "syntactic effect." I immediately spot-checked several length-matched, high-`W_cv` winning responses, and sure enough, a clue popped out:
+### Twist 2: Could High `W_cv` Be Driven by Markdown Lists and Short Headings?
+Popping champagne at halftime is a cardinal sin—text may also carry a "formatting effect" that distracts from the syntactic structure we want to focus on. Therefore, I immediately spot-checked several length-matched, high-`W_cv` winning responses, and sure enough, a clue surfaced:
 - Take the prompt *"How many black holes are known to exist?"*: the baseline GPT-4 wrote 344 words as unbroken prose paragraphs (`bullets = 0`, `W_cv = 0.263`), while Llama-3 wrote 303 words opening with an exclamation, a bold subheading, and 14 bullet points (`W_cv = 0.743`)—winning with a `99.8%` probability.
 - Statistically, Markdown bullet counts (`d_md_bullets`, `r = +0.179`) and bold spans (`d_md_bolds`, `r = +0.128`) indeed strongly boost judge win probability while incidentally raising `W_cv`.
 
 So **after controlling for BOTH word count AND all four Markdown formatting features (bullets, headings, bold spans, and newlines)**, does any syntactic signal survive?
 
-### Twist 3: Pooling All 13 Models (8,808 Pairs) in a Model-Fixed-Effect Regression
+### Twist 3: Pooling All 13 Models in a Model-Fixed-Effect Regression
 A single model yields fewer than 700 prose pairs, making subtle signals easy to drown out under model-specific quirks and large length gaps. For instance, **Claude-3-Opus** averages 127 fewer words than GPT-4, so word-count difference alone absorbs `21.8%` of win-rate variance. (As a side note, on Claude-3-Opus, `flash-l2sca`'s exact lexical word count `d_W` explains `21.8%` of variance—far outperforming the coarse character count `13.9%` used by official Length-Controlled AlpacaEval.)
 
-When we pooled all **13 models from diverse labs (`N = 8,808`)**, demeaned each model's own average win rate (**model fixed effects**, preventing genuine model capability from being mistaken for syntactic bias), and **simultaneously controlled for word-count delta `d_W` plus all 4 Markdown formatting deltas**, the picture snapped into sharp focus:
+When we pooled all **13 models from diverse labs**, demeaned each model's own average win rate (**model fixed effects**, preventing genuine model capability from being mistaken for syntactic bias), and **simultaneously controlled for word-count delta `d_W` plus all 4 Markdown formatting deltas**, the picture snapped into sharp focus:
 
 - **Joint incremental significance of syntax**: **$F = 5.23, p = 8.48 \times 10^{-5}$**—less than a 1-in-10,000 chance of coincidence. (Controlling for lexical word count `d_W` alone gives $p = 1.39 \times 10^{-5}$; controlling for official character length `d_char_len` alone gives $p = 9.79 \times 10^{-6}$.)
 - **Three remarkably consistent cross-model judge preferences**:
@@ -103,7 +105,7 @@ Think of it like post-race **calibration** in Formula 1: all 8,808 races have al
 **Question 2: What exactly is `r`, and why does it drop to an exact `0.00` after debiasing?**
 `r` is the **Pearson linear correlation coefficient**, bounded between `-1` and `+1`. On the red curve, `r = +0.36` means the judge clearly favors longer/more structurally skewed matchups, inflating win probability **5.3×** across quintiles from **`8.4%` up to `44.7%`**.
 
-Picture the raw judge score as a bamboo pole planted at an angle in the ground, where the ground represents the direction of confounder bias; `r = +0.36` is the shadow the pole casts along the ground. Geometrically, `debias_scores()` (ordinary-least-squares residualization) **cleanly cuts away the entire shadow along the ground, leaving only the component strictly perpendicular (90°) to it**. Because it is strictly perpendicular, its new shadow along the ground is mathematically guaranteed to be **`0.00`**. Meanwhile, because positive and negative adjustments cancel out symmetrically, the overall mean win rate of **`22.8%`** is preserved down to the last decimal. *(Notice the blue curve isn't a ruler-straight line but has a gentle U-shape: because real win probabilities are bounded between `0%` and `100%`, mild natural nonlinearity exists at the extremes, and linear debiasing honestly strips only the linear tilt.)*
+Picture the raw judge score as a bamboo pole planted at an angle in the ground, where the ground represents the direction of confounder bias; `r = +0.36` is the shadow the pole casts along the ground. Geometrically, `debias_scores()` (ordinary-least-squares residualization) **cleanly cuts away the entire shadow along the ground, leaving only the component strictly perpendicular (90°) to it**. Because it is strictly perpendicular, its new shadow along the ground is mathematically guaranteed to be **`0.00`**. Meanwhile, because positive and negative adjustments cancel out symmetrically, the overall mean win rate of **`22.8%`** is preserved down to the last decimal. *(Notice the blue curve isn't a ruler-straight line but has a gentle U-shape: because real win probabilities are bounded between `0%` and `100%`, mild natural nonlinearity exists at the extremes, and linear debiasing honestly strips only the linear tilt.)* Thus, `r_after = 0.00` confirms that the linear projection works cleanly as designed, whereas our genuine empirical finding is the steep `r = +0.36` real-world tilt *before* debiasing—and the pure syntactic preference ($p = 8.5 \times 10^{-5}$) that survives both word-count and Markdown controls.
 
 In `flash-l2sca v0.2.2`, debiasing pairwise judge logs takes just a few lines of Python:
 
@@ -128,11 +130,11 @@ print("After :", report["correlations_after"])  # Zero linear bias across all co
 
 ## 5. Closing Thoughts: Tooling vs. Downstream Research
 
-Running this real-world validation clarified two clean takeaways:
+Here are the takeaways from this empirical validation:
 - **Open-source toolkit (`flash-l2sca v0.2.2`)**: Backed by 71 automated tests, a 11,270-passage real-world stress test, and real pairwise judge-debiasing validation, it moves decisively past simulated demos and plugs straight into any LLM evaluation or alignment pipeline.
 - **Serious research questions ahead**: Under a strong judge like GPT-4-Turbo, length and formatting still dominate natural observational data, while pure syntax acts as a highly significant yet moderate third layer. What gets even more compelling next is asking: **when we switch to open-source Reward Models or lighter/weaker judges, do complex nominals (`CN1`) and coordination stacking fool them far more dramatically? And if we strictly lock word count and meaning while rewriting only syntactic structure, do judge preferences flip outright?**
 
 The full 13-model statistical tables and reproducible scripts are all open-sourced in the GitHub repository:
-- Code & documentation: `https://github.com/unyuchen/flash-l2sca`
+- Code & documentation: [https://github.com/unyuchen/flash-l2sca](https://github.com/unyuchen/flash-l2sca)
 - Detailed 13-model report: `docs/alpacaeval2_13models_report.md`
 - Install / upgrade: `pip install -U flash-l2sca` (`v0.2.2`)
