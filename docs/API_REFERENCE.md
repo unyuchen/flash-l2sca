@@ -1,4 +1,4 @@
-# `flash-l2sca` Complete API, Schema & CLI Reference (`v0.2.2`)
+# `flash-l2sca` Complete API, Schema & CLI Reference (`v0.3.0`)
 
 This document provides the complete technical reference for `flash-l2sca`: installation and air-gapped model caching, all 9 counts, 14 syntactic complexity indices, 13 Tregex sub-rules, 8 sentence-rhythm dispersion metrics, Python APIs across `engine`, `corpus`, `alignment`, and `scorer`, CLI flags, and methodological guardrails.
 
@@ -18,7 +18,7 @@ pip install "flash-l2sca[demo]"   # gradio>=4.0.0
 ```
 
 - **Python**: `>= 3.10` (tested continuously on Linux Python 3.10–3.12, macOS, and Windows).
-- **Core Runtime Dependencies**: `torch>=2.0.0` and `stanza>=1.8.0` only (zero Java/JVM, zero desktop GUI libraries).
+- **Core Runtime Dependencies**: `torch>=2.0.0`, `stanza>=1.8.0` and `markdown-it-py>=3.0.0,<4.0.0` (zero Java/JVM, zero desktop GUI libraries).
 
 ### 1.2 Offline & Air-Gapped Stanza Model Cache Resolution
 
@@ -143,6 +143,9 @@ class AnalysisResult:
     subspans: dict[str, list[str]] | None
     sentences: list[dict[str, Any]] | None
     sentence_dispersion: dict[str, float] | None
+    fragment_count: int = 0
+    frag_rate: float = 0.0
+    placeholder_count: int = 0
 
     def to_dict(self) -> dict[str, Any]: ...
 ```
@@ -218,6 +221,54 @@ pairwise_deb = debias_scores(
 )
 ```
 
+### 3.7 Markdown-aware analysis
+
+`analyze_text` (alias `analyze`) and `analyze_batch` accept `mode="classic"` and `md_config=None` on the resident engine and at package level. Package functions return dictionaries. Engine methods return objects.
+
+| Mode | Input and result |
+|---|---|
+| `classic` | Raw text and the existing `AnalysisResult` schema. |
+| `markdown` | Cleaned Markdown and a `MarkdownAnalysisResult` with `mode_used="markdown"`. |
+| `auto` | Per-document detection, including emphasis. Returns `auto_markdown` or `auto_classic`. Plain text uses its original input and shares its body result with combined. |
+
+**Model-free inspection.** Import `inspect_markdown(text, config=None)` or `inspect_markdown_batch(texts, config=None)` directly from `flash_l2sca`. Neither loads Torch or Stanza. Each `MarkdownInspection` provides `markdown_detected`, `body_units`, `list_units`, `table_units`, `leadin_labels`, `features`, estimated `coverage`, `reliability_preview`, `flags_preview` and `warnings`. Preview coverage reports `body_words_est`, `list_words_est`, `table_prose_words_est`, `excluded_words`, `total_raw_words` and `body_share_est`. Fragment rates require parsing.
+
+**Configuration.** `MarkdownConfig` is immutable and supports `to_dict()` and `from_dict(payload)`.
+
+| Option | Default | Effect |
+|---|---|---|
+| `inline_policy` | `"smart_placeholder"` | Keep simple code identifiers and link labels. Replace other inline code, math and exposed URLs with alphabetic tokens. Use `"drop"` to remove them or `"unwrap_all"` to keep their content. |
+| `strip_leadins` | `True` | Remove short emphasized labels with a colon or dash when at least three words follow. |
+| `strip_thinking_blocks` | `True` | Exclude paired think and thinking tags and their contents outside fences. |
+| `extract_table_prose` | `False` | Route data cells ending in sentence punctuation with at least eight non-placeholder words to a separate `table_prose` layer. |
+| `isolate_list_items` | `True` | Tokenize each item independently. Disabling this joins adjacent items within each list. |
+| `count_placeholders_in_W` | `False` | Exclude placeholder leaves from sentence and document lengths and discard zero-word sentences. Set to true to count the leaves. |
+| `repair_imperatives` | `True` | Repair punctuated (`.` / `!`) `VB`-initial subjectless imperatives that Stanza brackets under `NP`/`FRAG` (`C1 == 0`) into root `S -> VP` clauses while leaving unpunctuated or `JJ`/`NN`-initial noun fragments untouched. |
+| `primary_stratum` | `"body"` | Choose `"combined"` for body plus lists or `"body_or_list"` for a warned fallback when only list text is available. |
+| `min_prose_words` | `30` | Flag shorter nonempty bodies. |
+| `max_fragment_rate` | `0.30` | Flag higher rates in the primary layer, using combined if the primary is missing. |
+| `min_prose_share` | `0.25` | Flag lower body shares when content is present. |
+| `simpson_mlt_warn_diff` | `1.5` | Warn when lists contribute words and the absolute MLT shift reaches this threshold. |
+
+**Results.** `MarkdownAnalysisResult` inherits `AnalysisResult`. Its top-level fields mirror `primary`, selected by `primary_stratum_used`. A missing body yields `no_body_prose` when other text is analyzable and `no_analyzable_words` when none remains. `strata` contains `body`, `list`, `combined` and optionally `table_prose`. The engine deduplicates units by route and SHA-256 within each batch. It concatenates body and list sentence records, renumbers them, sums subcounts and recomputes indices and dispersion without parsing again. Tables stay separate. The serialized result includes `markdown_config`, `strata`, `diagnostics` and both mode and primary selections. Serialization flags apply to every layer.
+
+Each layer exposes `fragment_count`, `frag_rate` and `placeholder_count` on the Python object. A fragment has `C1 == 0` before any optional count floor, even if a root FRAG contributes a T-unit. When `repair_imperatives=True` (the default), Markdown mode repairs `VB`-initial subjectless imperatives that Stanza brackets under `NP`/`FRAG` (`C1 == 0`) into `S -> VP` before counting; affected sentence records carry `imperative_repaired=True`. Sentence text and spans display `<CodeExpr>`, `<MathExpr>` and `<WebLink>`. Trees retain parser tokens.
+
+**Diagnostics.** `MarkdownDiagnostics.coverage` uses parsed body and list word counts, estimated excluded words, and their sum as `total_content_words`. The body share divides body words by this total with a denominator floor of one. Coverage also includes table words, placeholder hits, lengths with placeholders and total analyzed body plus list words. The first applicable flag determines reliability in order of `no_prose`, `low_prose`, `fragment_heavy`, `low_prose_share`, then `ok`. All applicable flags and readable warnings remain available. `simpson_shift` reports combined minus body for MLS, MLT and C/T, with undefined differences set to `None`. `simpson_shift_warning` indicates sensitivity to mixing.
+
+Both inspection and diagnostics expose 13 integer features. Prefix any of `headings`, `list_items`, `tables`, `code_blocks`, `math_blocks`, `blockquotes`, `hr`, `thinking_blocks`, `inline_code`, `inline_math`, `links`, `leadins`, `placeholders` with `md_` for use in `debias_scores`. Other covariates include `md_body_share`, `md_excluded_words`, `md_total_content_words`, `md_frag_rate_body`, `md_frag_rate_list`, `md_frag_rate_combined` and `md_list_density` (items per 100 content words). Diagnostics-only fits include list-only samples. The `stratum` argument selects `primary` (default), `body`, `list` or `combined` for syntactic features on both sides of paired comparisons.
+
+```python
+from flash_l2sca import MarkdownConfig, debias_scores, results_to_dataframe
+
+cfg = MarkdownConfig(extract_table_prose=True)
+rows = sca.analyze_batch(texts, mode="auto", md_config=cfg)
+frame = results_to_dataframe(rows, include_markdown_diagnostics=True)
+fit = debias_scores(scores, rows, stratum="combined", confounders=("W", "md_list_items", "CP/T"))
+```
+
+`iter_corpus`, `stream_jsonl` and `make_hf_map_fn` accept `mode` and `md_config`. JSONL preserves the nested result. Set `include_markdown_diagnostics=True` on `results_to_records`, `results_to_dataframe` or `make_hf_map_fn` to add the same columns as CSV with `--md-diagnostics`. These are `mode_used`, `reliability`, `body_share`, `frag_rate_body`, `frag_rate_list`, `simpson_mlt_shift`, `md_headings`, `md_list_items`, `md_tables`, `md_code_blocks`, `md_math_blocks` and `md_leadins`.
+
 ---
 
 ## 4. Command-Line Interface (`flash-l2sca`)
@@ -228,7 +279,7 @@ flash-l2sca ./essays_dir/ --format csv --subcounts --progress -o l2sca_scores.cs
 flash-l2sca rollouts.jsonl --format jsonl --subcounts --sentences --progress -o annotated.jsonl
 ```
 
-Flags: `--text/-t`, `--output/-o`, `--format {json,csv,jsonl}`, `--device {mps,cuda,cpu}`, `--batch-size`, `--chunk-size`, `--subcounts`, `--spans`, `--sentences`, `--trees`, `--progress`.
+Flags: `--text/-t`, `--output/-o`, `--format {json,csv,jsonl}`, `--device {mps,cuda,cpu}`, `--batch-size`, `--chunk-size`, `--subcounts`, `--spans`, `--sentences`, `--trees`, `--progress`, `--mode {classic,markdown,auto}`, `--primary-stratum {body,combined,body_or_list}`, `--md-diagnostics`.
 
 ---
 

@@ -5,12 +5,18 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 from typing import Iterator
 
-from .corpus import EXTRA_SUBCOUNT_COLUMNS, iter_corpus
+from .corpus import (
+    EXTRA_SUBCOUNT_COLUMNS,
+    MARKDOWN_COLUMNS,
+    iter_corpus,
+    markdown_columns,
+)
 from .engine import FlashL2SCA
+from .markdown import MarkdownConfig
 from .schema import COUNTS, INDICES
 
 
@@ -54,6 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--trees", action="store_true", help="Include bracketed constituency trees in JSON/JSONL.")
     parser.add_argument("--progress", action="store_true", help="Display real-time visual progress bar on stderr.")
+    parser.add_argument("--mode", choices=("classic", "markdown", "auto"), default="classic")
+    parser.add_argument("--primary-stratum", choices=("body", "combined", "body_or_list"), default="body")
+    parser.add_argument("--md-diagnostics", action="store_true", help="Append Markdown diagnostics to CSV")
     return parser
 
 
@@ -117,7 +126,8 @@ def main(argv: list[str] | None = None) -> int:
     analyzer = FlashL2SCA(device=args.device, batch_size=args.batch_size, auto_download=True)
     result_stream = iter_corpus(
         _iter_records(args.text, files),
-        engine=analyzer,
+        engine=analyzer, mode=args.mode,
+        md_config=MarkdownConfig(primary_stratum=args.primary_stratum),
         chunk_size=max(1, args.chunk_size),
         total=total_records,
         include_subcounts=args.subcounts,
@@ -129,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.format == "csv":
         extra_cols = list(EXTRA_SUBCOUNT_COLUMNS) if args.subcounts else []
+        if args.md_diagnostics:
+            extra_cols.extend(MARKDOWN_COLUMNS)
         fieldnames = ["Filename", *COUNTS, *INDICES, *extra_cols]
         out_stream = open(args.output, "w", newline="", encoding="utf-8") if args.output else sys.stdout
         try:
@@ -145,6 +157,8 @@ def main(argv: list[str] | None = None) -> int:
                     if args.subcounts and res.subcounts:
                         for k in EXTRA_SUBCOUNT_COLUMNS:
                             row[k] = res.subcounts[k]
+                if args.md_diagnostics:
+                    row.update(markdown_columns(res))
                 writer.writerow(row)
                 if idx % max(1, args.chunk_size) == 0:
                     out_stream.flush()

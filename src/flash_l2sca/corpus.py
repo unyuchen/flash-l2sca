@@ -5,14 +5,21 @@ and zero-hard-dependency DataFrame / HuggingFace Datasets bridges.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import sys
 import time
+from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Sequence, TextIO
 
 from .engine import FlashL2SCA
+from .markdown import AnalysisMode, MarkdownConfig
 from .rules_lu2010 import SUBCOUNT_KEYS
-from .schema import AnalysisResult, COUNTS, DISPERSION_KEYS, INDICES
+from .schema import (
+    COUNTS,
+    DISPERSION_KEYS,
+    INDICES,
+    AnalysisResult,
+    MarkdownAnalysisResult,
+)
 
 EXTRA_SUBCOUNT_COLUMNS: tuple[str, ...] = tuple(k for k in SUBCOUNT_KEYS if k not in COUNTS)
 
@@ -77,6 +84,8 @@ def iter_corpus(
     items: Iterable[str | tuple[str, str] | dict[str, Any]],
     *,
     engine: FlashL2SCA | None = None,
+    mode: AnalysisMode = "classic",
+    md_config: MarkdownConfig | None = None,
     device: str | None = None,
     batch_size: int | None = None,
     chunk_size: int = 512,
@@ -111,6 +120,7 @@ def iter_corpus(
         nonlocal completed, emitted_final_bar
         results = analyzer.analyze_batch(
             chunk_texts,
+            mode=mode, md_config=md_config,
             include_subcounts=include_subcounts,
             include_trees=include_trees,
             include_spans=include_spans,
@@ -150,6 +160,8 @@ def stream_jsonl(
     output_path: str | Path,
     *,
     engine: FlashL2SCA | None = None,
+    mode: AnalysisMode = "classic",
+    md_config: MarkdownConfig | None = None,
     text_key: str = "text",
     id_key: str = "id",
     chunk_size: int = 512,
@@ -201,15 +213,16 @@ def stream_jsonl(
                 yield (doc_id, str(obj.get(text_key, "")))
 
     out_file.parent.mkdir(parents=True, exist_ok=True)
-    mode = "a" if (resume and seen_ids) else "w"
+    file_mode = "a" if (resume and seen_ids) else "w"
     written = 0
     t0 = time.perf_counter()
-    with out_file.open(mode, encoding="utf-8") as out_f:
+    with out_file.open(file_mode, encoding="utf-8") as out_f:
         for doc_id, res in iter_corpus(
             _record_gen(),
             engine=engine,
             chunk_size=chunk_size,
             total=total_remaining,
+            mode=mode, md_config=md_config,
             include_subcounts=include_subcounts,
             include_spans=include_spans,
             include_sentences=include_sentences,
@@ -230,12 +243,32 @@ def stream_jsonl(
     }
 
 
+_MD_FEATURES = ("headings", "list_items", "tables", "code_blocks", "math_blocks", "leadins")
+MARKDOWN_COLUMNS = (
+    "mode_used", "reliability", "body_share", "frag_rate_body", "frag_rate_list",
+    "simpson_mlt_shift", *(f"md_{k}" for k in _MD_FEATURES),
+)
+
+
+def markdown_columns(res: AnalysisResult) -> dict[str, Any]:
+    if not isinstance(res, MarkdownAnalysisResult) or res.diagnostics is None:
+        return {}
+    d = res.diagnostics
+    return {
+        "mode_used": res.mode_used, "reliability": d.reliability,
+        "body_share": d.coverage["body_share"], "frag_rate_body": d.frag_rate_body,
+        "frag_rate_list": d.frag_rate_list, "simpson_mlt_shift": d.simpson_shift["MLT"],
+        **{f"md_{k}": d.features[k] for k in _MD_FEATURES},
+    }
+
+
 def results_to_records(
     results: Sequence[AnalysisResult | tuple[str, AnalysisResult]],
     *,
     doc_ids: Sequence[str] | None = None,
     include_subcounts: bool = False,
     include_dispersion: bool = False,
+    include_markdown_diagnostics: bool = False,
 ) -> list[dict[str, Any]]:
     """Flatten `AnalysisResult` objects into uniform tabular dictionaries."""
     records: list[dict[str, Any]] = []
@@ -262,6 +295,8 @@ def results_to_records(
                     if (ok and res.sentence_dispersion and k in res.sentence_dispersion)
                     else None
                 )
+        if include_markdown_diagnostics:
+            row.update(markdown_columns(res))
         records.append(row)
     return records
 
@@ -272,6 +307,7 @@ def results_to_dataframe(
     doc_ids: Sequence[str] | None = None,
     include_subcounts: bool = False,
     include_dispersion: bool = False,
+    include_markdown_diagnostics: bool = False,
     backend: str = "pandas",
 ) -> Any:
     """Convert `AnalysisResult` objects into a `pandas.DataFrame` or `polars.DataFrame`."""
@@ -280,6 +316,7 @@ def results_to_dataframe(
         doc_ids=doc_ids,
         include_subcounts=include_subcounts,
         include_dispersion=include_dispersion,
+        include_markdown_diagnostics=include_markdown_diagnostics,
     )
     if backend == "pandas":
         try:
@@ -305,11 +342,14 @@ def results_to_dataframe(
 def make_hf_map_fn(
     *,
     engine: FlashL2SCA | None = None,
+    mode: AnalysisMode = "classic",
+    md_config: MarkdownConfig | None = None,
     device: str | None = None,
     text_column: str = "text",
     prefix: str = "",
     include_subcounts: bool = False,
     include_rhythm: bool = False,
+    include_markdown_diagnostics: bool = False,
 ) -> Callable[[dict[str, list[Any]]], dict[str, list[Any]]]:
     """Create a batched transform function for HuggingFace `datasets.Dataset.map(..., batched=True)`."""
     analyzer = engine or FlashL2SCA(device=device, auto_download=True)
@@ -318,11 +358,13 @@ def make_hf_map_fn(
         texts = [str(t) if t is not None else "" for t in batch[text_column]]
         results = analyzer.analyze_batch(
             texts,
+            mode=mode, md_config=md_config,
             include_subcounts=include_subcounts,
             include_sentences=include_rhythm,
         )
         rows = results_to_records(
             results,
+            include_markdown_diagnostics=include_markdown_diagnostics,
             include_subcounts=include_subcounts,
             include_dispersion=include_rhythm,
         )

@@ -27,6 +27,7 @@ from __future__ import annotations
 import re
 from typing import Callable
 
+from .markdown import SENTINEL_DISPLAY_MAP
 from .tree_ops import (
     RichNode,
     dominates,
@@ -267,20 +268,39 @@ SUBCOUNT_KEYS: tuple[str, ...] = (
 )
 
 
-def count_tree_structures(root: RichNode) -> dict[str, int]:
-    """Count `W` and all 13 Tregex sub-structures on a single indexed `RichNode` tree."""
-    sub: dict[str, int] = {k: 0 for k in SUBCOUNT_KEYS}
+def unmask_surface_text(text: str) -> str:
+    """Display parser sentinels as human-readable surface tokens."""
+    for word, label in SENTINEL_DISPLAY_MAP.items():
+        text = text.replace(word, label)
+    return text
+
+
+def count_tree_structures(
+    root: RichNode, *, placeholder_tokens: frozenset[str] | None = None,
+    count_placeholders_in_w: bool = True,
+) -> dict[str, int]:
+    """Count W and the 13 Lu substructures, optionally excluding placeholder leaves."""
+    return count_tree_structures_with_placeholders(
+        root, placeholder_tokens, count_in_w=count_placeholders_in_w
+    )[0]
+
+
+def count_tree_structures_with_placeholders(
+    root: RichNode, placeholder_tokens: frozenset[str] | None, *, count_in_w: bool,
+) -> tuple[dict[str, int], int]:
+    sub = dict.fromkeys(SUBCOUNT_KEYS, 0)
+    hits = 0
     for node in root.iter_preorder():
-        if node.is_leaf:
-            # Note: in Stanford Tregex, could a leaf token itself have label "ROOT", "VP", etc.?
-            # Wait: check whether Tregex matches leaf nodes at pattern root!
-            pass
         if is_word_preterminal(node):
             sub["W"] += 1
+            if placeholder_tokens and node.children[0].label in placeholder_tokens:
+                hits += 1
         for name, pred in SUBPATTERN_REGISTRY:
             if pred(node):
                 sub[name] += 1
-    return sub
+    if not count_in_w:
+        sub["W"] -= hits
+    return sub, hits
 
 
 def rollup_counts(subcounts: dict[str, int]) -> dict[str, int]:

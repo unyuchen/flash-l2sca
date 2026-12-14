@@ -3,24 +3,42 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
+from dataclasses import dataclass, fields
+from hashlib import sha256
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, overload
 
 import stanza
-from stanza.models.common.doc import Document
 import torch
+from stanza.models.common.doc import Document
 
+from .markdown import (
+    ALL_SENTINELS,
+    AnalysisMode,
+    MarkdownConfig,
+    MarkdownDiagnostics,
+    MarkdownInspection,
+    inspect_markdown,
+    reliability_flags,
+)
 from .rules_lu2010 import (
-    SPAN_KEYS,
     SUBCOUNT_KEYS,
     SUBSPAN_KEYS,
     count_tree_structures,
+    count_tree_structures_with_placeholders,
     detokenize_leaves,
     extract_tree_subspans,
     rollup_counts,
     rollup_spans,
+    unmask_surface_text,
 )
-from .schema import AnalysisResult, COUNTS, compute_indices, compute_sentence_dispersion
+from .schema import (
+    AnalysisResult,
+    MarkdownAnalysisResult,
+    compute_indices,
+    compute_sentence_dispersion,
+)
 from .tree_ops import parse_bracketed_tree, wrap_stanza_tree
 
 
@@ -167,6 +185,258 @@ def analyze_bracketed_trees(
     )
 
 
+@dataclass(slots=True)
+class ParsedSentenceAtom:
+    sub: dict[str, int]
+    ph_hits: int
+    is_fragment: bool
+    tree_str: str | None
+    subspans: dict[str, list[str]] | None
+    sent_rec: dict[str, Any] | None
+
+
+def _repair_vb_initial_imperative(root: RichNode) -> tuple[RichNode, bool]:
+    """Repair subjectless VB-initial imperatives that Stanza brackets under NP/FRAG instead of S -> VP."""
+    if not root.children or len(root.children) != 1:
+        return root, False
+    preterms = [n for n in root.iter_preorder() if n.is_preterminal]
+    if (
+        not preterms
+        or preterms[0].base_label != "VB"
+        or preterms[-1].base_label != "."
+        or not preterms[-1].children
+        or preterms[-1].children[0].label not in {".", "!"}
+    ):
+        return root, False
+    word_count = sum(1 for n in preterms if count_tree_structures(n)["W"] > 0)
+    if word_count < 2 or count_tree_structures(root)["C1"] > 0:
+        return root, False
+
+    top = root.children[0]
+    if top.base_label not in ("S", "NP", "FRAG", "SQ", "VP") or not top.children:
+        return root, False
+    if top.base_label == "VP":
+        return parse_bracketed_tree(f"(ROOT (S {top.to_bracketed()}))"), True
+
+    children = list(top.children)
+    punct: list[RichNode] = []
+    while children and children[-1].is_preterminal and children[-1].base_label in {".", ",", ":"}:
+        punct.append(children.pop())
+    punct.reverse()
+    if not children:
+        return root, False
+
+    c0 = children[0]
+    rest = children[1:]
+    punct_s = " ".join(p.to_bracketed() for p in punct)
+    rest_s = " ".join(r.to_bracketed() for r in rest)
+
+    if not c0.is_preterminal and c0.base_label == "VP":
+        body_s = " ".join(x for x in (c0.to_bracketed(), rest_s, punct_s) if x)
+        return parse_bracketed_tree(f"(ROOT (S {body_s}))"), True
+
+    vb_str: str | None = None
+    obj_nodes: list[RichNode] = []
+    if c0.is_preterminal and c0.base_label == "VB":
+        vb_str = c0.to_bracketed()
+        obj_nodes = rest
+        rest = []
+        rest_s = ""
+    elif not c0.is_preterminal and c0.base_label in ("NP", "NML", "FRAG") and c0.children:
+        first_inner = c0.children[0]
+        if first_inner.is_preterminal and first_inner.base_label == "VB":
+            vb_str = first_inner.to_bracketed()
+            obj_nodes = list(c0.children[1:])
+        elif (
+            not first_inner.is_preterminal
+            and first_inner.base_label == "VP"
+            and first_inner.children
+            and first_inner.children[0].is_preterminal
+            and first_inner.children[0].base_label == "VB"
+        ):
+            vb_str = first_inner.children[0].to_bracketed()
+            obj_nodes = [*first_inner.children[1:], *c0.children[1:]]
+
+    if vb_str is None:
+        return root, False
+
+    if not obj_nodes:
+        obj_s = ""
+    elif len(obj_nodes) == 1 and not obj_nodes[0].is_preterminal:
+        obj_s = obj_nodes[0].to_bracketed()
+    else:
+        obj_s = f"(NP {' '.join(n.to_bracketed() for n in obj_nodes)})"
+
+    if top.base_label == "S":
+        vp_inner = " ".join(x for x in (vb_str, obj_s) if x)
+        s_inner = " ".join(x for x in (f"(VP {vp_inner})", rest_s, punct_s) if x)
+    else:
+        vp_inner = " ".join(x for x in (vb_str, obj_s, rest_s) if x)
+        s_inner = " ".join(x for x in (f"(VP {vp_inner})", punct_s) if x)
+    return parse_bracketed_tree(f"(ROOT (S {s_inner}))"), True
+
+
+def _parse_atoms(
+    pairs: list[tuple[int, Any]],
+    cfg: MarkdownConfig | None,
+    *,
+    sentence_ct_floor: bool,
+    include_subcounts: bool,
+    include_trees: bool,
+    include_spans: bool,
+    include_sentences: bool,
+) -> list[ParsedSentenceAtom]:
+    atoms = []
+    for _, sent in sorted(pairs, key=lambda pair: pair[0]):
+        if len(sent.words) == 1 and sent.words[0].upos == "PUNCT":
+            continue
+        root = wrap_stanza_tree(sent.constituency)
+        repaired = False
+        if cfg and cfg.repair_imperatives:
+            root, repaired = _repair_vb_initial_imperative(root)
+        sub, hits = count_tree_structures_with_placeholders(
+            root, ALL_SENTINELS if cfg else None, count_in_w=not cfg or cfg.count_placeholders_in_W
+        )
+        if cfg and not cfg.count_placeholders_in_W and not sub["W"]:
+            continue
+        fragment = sub["C1"] == 0
+        if sentence_ct_floor:
+            if not sub["C1"] + sub["C2"]:
+                sub["C1"] = 1
+            if not sub["T1"] + sub["T2"]:
+                sub["T1"] = 1
+        tree = (root.to_bracketed() if repaired else str(sent.constituency)) if include_trees else None
+        spans = extract_tree_subspans(root) if include_spans else None
+        if cfg and spans and hits:
+            spans = {k: [unmask_surface_text(s) for s in v] for k, v in spans.items()}
+        record: dict[str, Any] | None = None
+        if include_sentences:
+            counts = rollup_counts(sub)
+            text = getattr(sent, "text", None) or detokenize_leaves(root.leaf_words())
+            record = {
+                "text": unmask_surface_text(text) if cfg and hits else text,
+                "counts": counts,
+                "indices": compute_indices(counts)[0],
+            }
+            if cfg:
+                record.update(is_fragment=fragment, placeholder_count=hits)
+                if repaired:
+                    record["imperative_repaired"] = True
+            if include_subcounts:
+                record["subcounts"] = sub
+            if spans is not None:
+                record["spans"] = rollup_spans(spans)
+            if tree is not None:
+                record["tree"] = tree
+        atoms.append(ParsedSentenceAtom(sub, hits, fragment, tree, spans, record))
+    return atoms
+
+
+def _aggregate_atoms(
+    atoms: list[ParsedSentenceAtom],
+    *,
+    include_subcounts: bool,
+    include_trees: bool,
+    include_spans: bool,
+    include_sentences: bool,
+) -> AnalysisResult:
+    sub = {key: sum(a.sub[key] for a in atoms) for key in SUBCOUNT_KEYS}
+    counts = rollup_counts(sub)
+    if not counts["W"] or not counts["S"]:
+        return AnalysisResult(status="missing", reason="no_analyzable_words")
+    indices, missing = compute_indices(counts)
+    fragments = sum(a.is_fragment for a in atoms)
+    result = AnalysisResult(
+        status="ok",
+        counts=counts,
+        indices=indices,
+        missing_reasons=missing,
+        subcounts=sub if include_subcounts else None,
+        fragment_count=fragments,
+        frag_rate=fragments / counts["S"],
+        placeholder_count=sum(a.ph_hits for a in atoms),
+    )
+    if include_trees:
+        result.trees = [a.tree_str for a in atoms if a.tree_str is not None]
+    if include_sentences:
+        result.sentences = [dict(a.sent_rec, index=i) for i, a in enumerate(atoms) if a.sent_rec is not None]
+        result.sentence_dispersion = compute_sentence_dispersion(result.sentences)
+    if include_spans:
+        spans = {k: [s for a in atoms if a.subspans for s in a.subspans[k]] for k in SUBSPAN_KEYS}
+        result.spans = rollup_spans(spans)
+        if include_subcounts:
+            result.subspans = spans
+    return result
+
+
+def _markdown_result(
+    strata: dict[str, AnalysisResult],
+    inspection: MarkdownInspection,
+    cfg: MarkdownConfig,
+    mode_used,
+) -> MarkdownAnalysisResult:
+    body, items, combined = (strata[k] for k in ("body", "list", "combined"))
+    key = "combined" if cfg.primary_stratum == "combined" else "body"
+    if cfg.primary_stratum == "body_or_list" and body.status != "ok" and items.status == "ok":
+        key = "list"
+    primary = strata[key]
+    b = (body.counts or {}).get("W", 0)
+    n = (items.counts or {}).get("W", 0)
+    t = (strata["table_prose"].counts or {}).get("W", 0) if "table_prose" in strata else 0
+    excluded = int(inspection.coverage["excluded_words"]) if mode_used != "auto_classic" else 0
+    total = b + n + t + excluded
+    coverage = {
+        "body_words": b,
+        "list_words": n,
+        "table_prose_words": t,
+        "excluded_words": excluded,
+        "placeholder_words": combined.placeholder_count,
+        "body_words_with_placeholders": b if cfg.count_placeholders_in_W else b + body.placeholder_count,
+        "list_words_with_placeholders": n if cfg.count_placeholders_in_W else n + items.placeholder_count,
+        "total_analyzed_words": b + n,
+        "total_content_words": total,
+        "body_share": b / max(1, total),
+    }
+    rate = primary.frag_rate if primary.status == "ok" else combined.frag_rate
+    reliability, flags, warnings = reliability_flags(cfg, b, total, rate)
+    if key == "list":
+        warnings.append("Primary stratum fell back from 'body' to 'list' (body_words == 0).")
+    shift = {}
+    for metric in ("MLS", "MLT", "C/T"):
+        x, y = (combined.indices or {}).get(metric), (body.indices or {}).get(metric)
+        shift[metric] = x - y if x is not None and y is not None else None
+    delta = shift["MLT"]
+    warn = n > 0 and delta is not None and abs(delta) >= cfg.simpson_mlt_warn_diff
+    if warn:
+        warnings.append(f"Including list items shifts MLT by {delta:+.2f} words per T-unit.")
+    diagnostics = MarkdownDiagnostics(
+        markdown_detected=inspection.markdown_detected,
+        features=inspection.features,
+        leadin_labels=inspection.leadin_labels,
+        coverage=coverage,
+        frag_rate_body=body.frag_rate,
+        frag_rate_list=items.frag_rate,
+        frag_rate_combined=combined.frag_rate,
+        fragment_count_body=body.fragment_count,
+        fragment_count_list=items.fragment_count,
+        simpson_shift=shift,
+        simpson_shift_warning=warn,
+        reliability=reliability,
+        flags=flags,
+        warnings=warnings,
+    )
+    if key == "body" and body.status != "ok" and (n or t):
+        body.reason = "no_body_prose"
+    return MarkdownAnalysisResult(
+        **{f.name: getattr(primary, f.name) for f in fields(AnalysisResult)},
+        mode_used=mode_used,
+        primary_stratum_used=key,
+        config=cfg,
+        strata=strata,
+        diagnostics=diagnostics,
+    )
+
+
 class FlashL2SCA:
     """In-memory GPU/MPS-batched Syntactic Complexity Analyzer following Lu (2010).
 
@@ -273,17 +543,46 @@ class FlashL2SCA:
             self._no_ssplit_tokenizer = stanza.Pipeline(**kwargs)
         return self._no_ssplit_tokenizer
 
+    @overload
     def _score_tokenized_docs(
         self,
         tok_docs: list[Document | None],
         *,
+        atom_configs: list[MarkdownConfig | None],
         drop_punct_only_sentences: bool = True,
         sentence_ct_floor: bool = False,
         include_subcounts: bool = False,
         include_trees: bool = False,
         include_spans: bool = False,
         include_sentences: bool = False,
-    ) -> list[AnalysisResult]:
+    ) -> list[list[ParsedSentenceAtom]]: ...
+
+    @overload
+    def _score_tokenized_docs(
+        self,
+        tok_docs: list[Document | None],
+        *,
+        atom_configs: None = None,
+        drop_punct_only_sentences: bool = True,
+        sentence_ct_floor: bool = False,
+        include_subcounts: bool = False,
+        include_trees: bool = False,
+        include_spans: bool = False,
+        include_sentences: bool = False,
+    ) -> list[AnalysisResult]: ...
+
+    def _score_tokenized_docs(
+        self,
+        tok_docs: list[Document | None],
+        *,
+        atom_configs: list[MarkdownConfig | None] | None = None,
+        drop_punct_only_sentences: bool = True,
+        sentence_ct_floor: bool = False,
+        include_subcounts: bool = False,
+        include_trees: bool = False,
+        include_spans: bool = False,
+        include_sentences: bool = False,
+    ) -> list[AnalysisResult] | list[list[ParsedSentenceAtom]]:
         """Sort all sentences across documents by word length, run batched GPU/MPS
         POS + Constituency parsing, and re-aggregate per document.
         """
@@ -312,6 +611,15 @@ class FlashL2SCA:
                     mega_doc = self.pipeline(mega_doc, processors=["pos", "constituency"])
                     for (doc_idx, sent_idx, _), parsed_sent in zip(chunk, mega_doc.sentences):
                         parsed_by_doc[doc_idx].append((sent_idx, parsed_sent))
+
+        if atom_configs is not None:
+            return [
+                _parse_atoms(
+                    pairs, cfg, sentence_ct_floor=sentence_ct_floor, include_subcounts=include_subcounts,
+                    include_trees=include_trees, include_spans=include_spans, include_sentences=include_sentences,
+                )
+                for pairs, cfg in zip(parsed_by_doc, atom_configs, strict=True)
+            ]
 
         results: list[AnalysisResult] = []
         for doc_idx, tok_doc in enumerate(tok_docs):
@@ -395,10 +703,71 @@ class FlashL2SCA:
             )
         return results
 
+    def _analyze_markdown_batch(
+        self,
+        texts: Sequence[str],
+        mode: AnalysisMode,
+        cfg: MarkdownConfig,
+        sentence_ct_floor: bool,
+        **options: bool,
+    ) -> list[AnalysisResult]:
+        if mode not in ("markdown", "auto"):
+            raise ValueError(f"Invalid mode: {mode!r}")
+        pool: dict[tuple[bool, str], int] = {}
+        units: list[str] = []
+        routes = []
+        for text in texts:
+            inspection = inspect_markdown(text, cfg)
+            md = mode == "markdown" or inspection.markdown_detected
+            layers = {
+                "body": inspection.body_units if md else [text],
+                "list": inspection.list_units if md else [],
+            }
+            if cfg.extract_table_prose:
+                layers["table_prose"] = inspection.table_units if md else []
+            indices: dict[str, list[int]] = {}
+            for key, strings in layers.items():
+                indices[key] = []
+                for unit in strings:
+                    if not unit or not unit.strip():
+                        continue
+                    digest = (md, sha256(unit.encode("utf-8")).hexdigest())
+                    if digest not in pool:
+                        pool[digest] = len(units)
+                        units.append(unit)
+                    indices[key].append(pool[digest])
+            routes.append((inspection, md, indices))
+
+        parsed = []
+        if units:
+            with torch.inference_mode():
+                docs = self._get_cpu_tok_pipeline().bulk_process(units)
+            parsed = self._score_tokenized_docs(
+                docs,
+                atom_configs=[cfg if md else None for md, _ in pool],
+                sentence_ct_floor=sentence_ct_floor,
+                **options,
+            )
+        results = []
+        for inspection, md, indices in routes:
+            by_layer = {k: [atom for i in ids for atom in parsed[i]] for k, ids in indices.items()}
+            if md:
+                by_layer["combined"] = by_layer["body"] + by_layer["list"]
+            strata = {k: _aggregate_atoms(atoms, **options) for k, atoms in by_layer.items()}
+            if not md:
+                if not indices["body"]:
+                    strata["body"].reason = "empty_text"
+                strata["combined"] = strata["body"]
+            used = "markdown" if mode == "markdown" else ("auto_markdown" if md else "auto_classic")
+            results.append(_markdown_result(strata, inspection, cfg, used))
+        return results
+
     def analyze_batch(
         self,
         texts: Sequence[str],
         *,
+        mode: AnalysisMode = "classic",
+        md_config: MarkdownConfig | None = None,
         sentence_ct_floor: bool = False,
         include_subcounts: bool = False,
         include_trees: bool = False,
@@ -408,6 +777,17 @@ class FlashL2SCA:
         """Batch-analyze raw English documents using hybrid CPU `bulk_process` tokenization
         followed by length-sorted GPU/MPS `pos + constituency` parsing.
         """
+        if mode != "classic":
+            return self._analyze_markdown_batch(
+                texts,
+                mode,
+                md_config or MarkdownConfig(),
+                sentence_ct_floor,
+                include_subcounts=include_subcounts,
+                include_trees=include_trees,
+                include_spans=include_spans,
+                include_sentences=include_sentences,
+            )
         tok_docs: list[Document | None] = [None] * len(texts)
         non_empty_indices: list[int] = []
         non_empty_texts: list[str] = []
@@ -439,6 +819,8 @@ class FlashL2SCA:
         self,
         text: str,
         *,
+        mode: AnalysisMode = "classic",
+        md_config: MarkdownConfig | None = None,
         sentence_ct_floor: bool = False,
         include_subcounts: bool = False,
         include_trees: bool = False,
@@ -447,13 +829,15 @@ class FlashL2SCA:
     ) -> AnalysisResult:
         """Analyze a single English text string."""
         return self.analyze_batch(
-            [text],
+            [text], mode=mode, md_config=md_config,
             sentence_ct_floor=sentence_ct_floor,
             include_subcounts=include_subcounts,
             include_trees=include_trees,
             include_spans=include_spans,
             include_sentences=include_sentences,
         )[0]
+
+    analyze = analyze_text
 
     def analyze_sentences_batch(
         self,
@@ -504,3 +888,61 @@ class FlashL2SCA:
         """Ultra-concise helper returning `C/T` (Clauses per T-unit) for each text in `texts`."""
         results = self.analyze_batch(texts, sentence_ct_floor=sentence_ct_floor)
         return [r.indices["C/T"] if (r.status == "ok" and r.indices is not None) else None for r in results]
+
+
+def analyze_text(
+    text: str,
+    *,
+    mode: AnalysisMode = "classic",
+    md_config: MarkdownConfig | None = None,
+    include_subcounts: bool = False,
+    include_trees: bool = False,
+    include_spans: bool = False,
+    include_sentences: bool = False,
+) -> dict:
+    """Convenience one-liner to analyze a single English text."""
+    from . import _get_default_analyzer
+
+    return (
+        _get_default_analyzer()
+        .analyze_text(
+            text,
+            mode=mode,
+            md_config=md_config,
+            include_subcounts=include_subcounts,
+            include_trees=include_trees,
+            include_spans=include_spans,
+            include_sentences=include_sentences,
+        )
+        .to_dict()
+    )
+
+
+def analyze_batch(
+    texts: list[str],
+    *,
+    mode: AnalysisMode = "classic",
+    md_config: MarkdownConfig | None = None,
+    include_subcounts: bool = False,
+    include_trees: bool = False,
+    include_spans: bool = False,
+    include_sentences: bool = False,
+) -> list[dict]:
+    """Convenience one-liner to batch-analyze multiple English texts."""
+    from . import _get_default_analyzer
+
+    return [
+        r.to_dict()
+        for r in _get_default_analyzer().analyze_batch(
+            texts,
+            mode=mode,
+            md_config=md_config,
+            include_subcounts=include_subcounts,
+            include_trees=include_trees,
+            include_spans=include_spans,
+            include_sentences=include_sentences,
+        )
+    ]
+
+
+analyze = analyze_text

@@ -20,7 +20,7 @@ Designed for **high-throughput corpus linguistics, LLM stylistic alignment, Best
 
 ## Key Features
 
-- **100% Zero-Java & Minimal Dependencies**: Depends *only* on `torch` and `stanza`. No JVM installation, no legacy `.jar` classpaths, and no desktop GUI dependencies (`PyQt5` / `PyInstaller`) that break headless Linux servers.
+- **100% Zero-Java & Minimal Dependencies**: Uses `torch`, `stanza` and `markdown-it-py` 3.x. No JVM installation, no legacy `.jar` classpaths, and no desktop GUI dependencies (`PyQt5` / `PyInstaller`) that break headless Linux servers.
 - **Exact Lu (2010) Tree-Pattern Parity (`r = 1.0000`, `MAE = 0`)**: Translates all 12 original Penn Treebank Tregex sub-patterns and **Collins (1999)** head-percolation rules (`<#`) into composable `O(N)` Python tree predicates (`~23,700 trees/sec`, `42 µs/tree`)—verified with **0 discrepancies across 164 sentences (840 index pairs)** on identical Stanza constituency trees.
 - **Hybrid CPU-GPU Length-Bucketed Batching**: Pairs fast CPU `bulk_process` tokenization (`14.2×` faster than GPU character tokenization) with cross-document sentence flattening and word-length-sorted GPU/MPS micro-batching (`pos_batch_size=1000`, `batch_size=128`), cutting rectangular `<PAD>` token waste by **84.3%** (`8,223 -> 1,291` pad tokens) with **zero parse-tree drift**.
 - **Modest Accelerator Footprint**: ~390 MB of resident model weights, with a **1.13 GB CUDA peak** on 200-document batches (7.6% of a free 15 GB Colab T4 and 5.0% of a 22 GB L4), co-residing effortlessly alongside an LLM or reward model.
@@ -40,7 +40,7 @@ Designed for **high-throughput corpus linguistics, LLM stylistic alignment, Best
 | **Original L2SCA** *(Lu, 2010)* | GPL | Java JVM + 2003 Stanford Parser + Tregex + `/tmp` I/O | Yes *(requires Java)* | No *(CPU single-doc)* | ~14–41 min *(cold subprocess)* |
 | **`neosca` on PyPI** *(`0.0.55`)* | GPLv3 | Python + `JPype1` + Java JVM | Fails without JDK | No *(JVM single-doc)* | ~1.5–7.5 min *(CPU serial)* |
 | **`neosca` on GitHub** *(`v0.1+`)* | GPLv3 | Stanza + `PyQt5` desktop GUI modules | Fails without X11/Qt libs | Single-doc only | ~31–84 s *(single-doc GPU)* |
-| **`flash-l2sca` (Ours)** | **MIT** | **Pure Python (`torch` + `stanza` only)** | **Yes (Zero Java / Zero GUI)** | **Yes (Hybrid + Bucketed)** | **4.00–4.75 s (`42–50 docs/s`)** |
+| **`flash-l2sca` (Ours)** | **MIT** | **Pure Python (`torch` + `stanza` + `markdown-it-py`)** | **Yes (Zero Java / Zero GUI)** | **Yes (Hybrid + Bucketed)** | **4.00–4.75 s (`42–50 docs/s`)** |
 
 ---
 
@@ -63,6 +63,34 @@ pip install -e ".[dev,bench,demo]"
 ---
 
 ## Quickstart
+
+### Markdown-aware analysis in v0.3.0
+
+Use `mode="markdown"` for formatted responses or `mode="auto"` for a mixed corpus. The default `classic` mode preserves the original raw-text pipeline.
+
+```python
+from flash_l2sca import inspect_markdown
+
+text = "The change reduces latency.\n\n- **Speed:** It runs twice as fast.\n- Less memory"
+preview = inspect_markdown(text)  # No Torch or Stanza imports
+print(preview.list_units)  # ['It runs twice as fast.', 'Less memory']
+
+from flash_l2sca import FlashL2SCA
+
+result = FlashL2SCA().analyze(text, mode="markdown", include_sentences=True)
+print(result.counts)                     # Body prose
+print(result.strata["list"].counts)      # List items
+print(result.diagnostics.simpson_shift)  # Combined minus body
+print(result.diagnostics.warnings)
+```
+
+The engine isolates list items before tokenization and reuses their parses for `combined`. It excludes headings, tables, code blocks, display math and thinking blocks by default. Inline expressions retain their grammatical position through placeholders, which contribute no words to `W` by default.
+
+A list-only response returns `status="missing"` and `reason="no_body_prose"`. To allow an explicit fallback, pass `md_config=MarkdownConfig(primary_stratum="body_or_list")` from `flash_l2sca`. See the [configuration and diagnostics reference](docs/API_REFERENCE.md#37-markdown-aware-analysis) for coverage thresholds and table extraction.
+
+```bash
+flash-l2sca answers.jsonl --mode auto --primary-stratum body --format csv --md-diagnostics -o scores.csv
+```
 
 ### 1. In-Memory Batch Scoring (Python API)
 
@@ -260,7 +288,7 @@ See the full per-model syntactic breakdown and statistical report in [docs/alpac
 
 ## Automated Testing & Contributing
 
-`flash-l2sca` ships with **71 automated `pytest` unit and regression tests** (>95% statement coverage across `src/flash_l2sca/`) continuously verified on Linux (Python 3.10–3.12), macOS, and Windows via GitHub Actions:
+`flash-l2sca` ships with **83 automated `pytest` tests**, including the Markdown acceptance suite. GitHub Actions runs the suite on Linux (Python 3.10–3.12), macOS, and Windows via GitHub Actions:
 
 ```bash
 pip install -e ".[dev]"

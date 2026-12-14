@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import math
-from typing import Any, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Literal, Sequence
+
+from .markdown import MarkdownConfig, MarkdownDiagnostics
 
 # 9 foundational syntactic structure counts defined in Lu (2010, Table 1)
 COUNTS: tuple[str, ...] = ("W", "S", "VP", "C", "T", "DC", "CT", "CP", "CN")
@@ -453,6 +455,10 @@ class AnalysisResult:
     sentences: list[dict[str, Any]] | None = None
     sentence_dispersion: dict[str, float] | None = None
 
+    fragment_count: int = 0
+    frag_rate: float = 0.0
+    placeholder_count: int = 0
+
     def to_dict(
         self,
         include_subcounts: bool | None = None,
@@ -491,4 +497,35 @@ class AnalysisResult:
                 payload["sentence_dispersion"] = dict(self.sentence_dispersion)
         if show_trees and self.trees is not None:
             payload["trees"] = list(self.trees)
+        return payload
+
+
+@dataclass(slots=True)
+class MarkdownAnalysisResult(AnalysisResult):
+    mode_used: Literal["markdown", "auto_markdown", "auto_classic"] = "markdown"
+    primary_stratum_used: str = "body"
+    config: MarkdownConfig | None = None
+    strata: dict[str, AnalysisResult] = field(default_factory=dict)
+    diagnostics: MarkdownDiagnostics | None = None
+
+    @property
+    def primary(self) -> AnalysisResult:
+        return self.strata[self.primary_stratum_used]
+
+    def to_dict(
+        self,
+        include_subcounts: bool | None = None,
+        include_trees: bool | None = None,
+        include_spans: bool | None = None,
+        include_sentences: bool | None = None,
+    ) -> dict[str, Any]:
+        options = (include_subcounts, include_trees, include_spans, include_sentences)
+        payload = super(MarkdownAnalysisResult, self).to_dict(*options)
+        payload.update(
+            mode_used=self.mode_used,
+            primary_stratum_used=self.primary_stratum_used,
+            markdown_config=self.config.to_dict() if self.config else None,
+            strata={k: v.to_dict(*options) for k, v in self.strata.items()},
+            diagnostics=self.diagnostics.to_dict() if self.diagnostics else None,
+        )
         return payload

@@ -6,12 +6,12 @@ All computations in this module are deterministic, offline, and dependency-free.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import math
-from typing import Any, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Literal, Sequence
 
 from .engine import FlashL2SCA
-from .schema import AnalysisResult, COUNTS, DISPERSION_KEYS, INDICES
+from .schema import DISPERSION_KEYS, INDICES, AnalysisResult
 
 MIN_PROFILE_STD = 1e-3
 
@@ -24,6 +24,20 @@ def _as_dict_result(item: AnalysisResult | dict[str, Any]) -> dict[str, Any]:
 
 def _extract_feature_value(res_dict: dict[str, Any], key: str) -> float | None:
     """Extract a numeric feature from `indices`, `counts`, or `sentence_dispersion`."""
+    if key.startswith("md_"):
+        diag = res_dict.get("diagnostics") or {}
+        features = diag.get("features", {})
+        coverage = diag.get("coverage", {})
+        name = key[3:]
+        if name == "list_density" and diag:
+            return 100.0 * features["list_items"] / max(1, coverage["total_content_words"])
+        if name in features:
+            return float(features[name])
+        if name in coverage:
+            return float(coverage[name])
+        if name.startswith("frag_rate_") and name in diag:
+            return float(diag[name])
+        return None
     if res_dict.get("status") != "ok":
         return None
     indices = res_dict.get("indices")
@@ -592,6 +606,7 @@ def debias_scores(
     *,
     baseline_results: Sequence[AnalysisResult | dict[str, Any]] | None = None,
     confounders: Sequence[str] = ("W", "CN/T", "MLC", "DC/C"),
+    stratum: Literal["primary", "body", "list", "combined"] = "primary",
     ridge: float = 1e-6,
 ) -> dict[str, Any]:
     """Strip linear length & syntactic-complexity bluffing bias from judge or reward scores.
@@ -621,16 +636,24 @@ def debias_scores(
             "correlations_after": {},
         }
 
-    dicts = [_as_dict_result(r) for r in results]
-    base_dicts = [_as_dict_result(r) for r in baseline_results] if baseline_results is not None else None
-    if base_dicts is None:
-        valid_rows: list[int] = [i for i, d in enumerate(dicts) if d.get("status") == "ok"]
-    else:
-        valid_rows = [
-            i
-            for i, (d, bd) in enumerate(zip(dicts, base_dicts))
-            if d.get("status") == "ok" and bd.get("status") == "ok"
-        ]
+    if stratum not in ("primary", "body", "list", "combined"):
+        raise ValueError(f"Invalid stratum: {stratum!r}")
+
+    def select(item):
+        d = _as_dict_result(item)
+        if stratum != "primary" and "strata" in d:
+            return {**d["strata"][stratum], "diagnostics": d.get("diagnostics")}
+        return d
+
+    md_only = all(k.startswith("md_") for k in confounders)
+
+    def valid(d):
+        return d.get("diagnostics") is not None if md_only else d.get("status") == "ok"
+
+    dicts = [select(r) for r in results]
+    base_dicts = [select(r) for r in baseline_results] if baseline_results is not None else None
+    valid_rows = [i for i, d in enumerate(dicts)
+                  if valid(d) and (base_dicts is None or valid(base_dicts[i]))]
     if len(valid_rows) < 3 or not confounders:
         return {
             "debiased_scores": [float(s) for s in raw_scores],
