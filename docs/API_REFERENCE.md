@@ -1,4 +1,4 @@
-# `flash-l2sca` Complete API, Schema & CLI Reference (`v0.3.0`)
+# `flash-l2sca` Complete API, Schema & CLI Reference (`v0.3.2`)
 
 This document provides the complete technical reference for `flash-l2sca`: installation and air-gapped model caching, all 9 counts, 14 syntactic complexity indices, 13 Tregex sub-rules, 8 sentence-rhythm dispersion metrics, Python APIs across `engine`, `corpus`, `alignment`, and `scorer`, CLI flags, and methodological guardrails.
 
@@ -12,6 +12,7 @@ This document provides the complete technical reference for `flash-l2sca`: insta
 pip install -U flash-l2sca
 
 # Optional extras
+pip install "flash-l2sca[accurate]"  # transformers>=4.40.0, peft>=0.10.0
 pip install "flash-l2sca[dev]"    # pytest, pytest-cov
 pip install "flash-l2sca[bench]"  # scipy, matplotlib, pandas, requests
 pip install "flash-l2sca[demo]"   # gradio>=4.0.0
@@ -22,7 +23,7 @@ pip install "flash-l2sca[demo]"   # gradio>=4.0.0
 
 ### 1.2 Offline & Air-Gapped Stanza Model Cache Resolution
 
-On first use, `FlashL2SCA(auto_download=True)` (the default in `v0.2.2+`) automatically downloads ~390 MB of Stanza English `tokenize`, `pos`, and `constituency` weights (`ptb3-revised_charlm`). `resolve_model_dir()` searches local directories in strict priority order:
+On first use with the fast profile, `FlashL2SCA(auto_download=True)` (the default in `v0.2.2+`) automatically downloads ~390 MB of Stanza English `tokenize`, `pos`, and `constituency` weights (`ptb3-revised_charlm`). `resolve_model_dir()` searches local directories in strict priority order:
 
 1. Explicit `model_dir` argument passed to `FlashL2SCA(model_dir=...)`
 2. Environment variable `STANZA_RESOURCES_DIR`
@@ -35,6 +36,46 @@ Whenever English models are already present in the resolved directory, `flash-l2
 ### 1.3 Accelerator Resolution
 
 `resolve_device(device=None)` selects the fastest available backend in order: **`mps` -> `cuda` -> `cpu`**, and sets `PYTORCH_ENABLE_MPS_FALLBACK=1` by default on macOS Apple Silicon.
+
+### 1.4 Parser profiles and hyphen policies
+
+`FlashL2SCA` accepts four keyword-only options after `pos_batch_size`. The defaults are `profile="fast"`, `hyphen_policy="auto"`, `pos_package=None` and `constituency_package=None`. The resolved model names and policy are available on the engine. The package exports `ParserProfile`, `HyphenPolicy` and `PROFILE_SPECS`.
+
+| Profile | POS | Constituency | Auto policy | Parser batch (MPS / CUDA / CPU) | POS batch |
+|---|---|---|---|---|---|
+| fast | `combined_charlm` | `ptb3-revised_charlm` | split | 128 / 128 / 64 | 1000 |
+| accurate | `combined_electra-large` | `ptb3_electra-large` | ptb_native | 32 / 64 / 16 | 500 |
+
+Both profiles use `combined_nocharlm` for tokenization and `combined` for multiword token expansion. Explicit batch sizes and model packages override the table. For example, `FlashL2SCA(profile="accurate", constituency_package="ptb3-revised_electra-large")` changes only the constituency model. Install `flash-l2sca[accurate]` for the accurate profile or a Transformer model override. Allow for model downloads on first use. Cache detection checks the requested tokenizer, POS and constituency weight files. For offline ELECTRA runs, pre-cache the Hugging Face backbone too and set `HF_HUB_OFFLINE=1` before starting Python.
+
+| Policy | Input to the parser | Contribution of a split *state-of-the-art* to W |
+|---|---|---|
+| `split` | Original Stanza tokens | 4 |
+| `merge` | Original tokens and tree. Deduct excess counted parts in each sentence. | 1 |
+| `ptb_native` | One rejoined token before POS tagging and parsing. The original Lu predicate excludes hyphenated leaves. | 0 |
+
+Only adjacent ASCII alphanumeric parts joined by a single ASCII hyphen qualify. Spaces, dashes, negative signs, missing offsets and Markdown placeholders break a chain. The policy applies to classic, auto, Markdown and pre-segmented analyses. Bracketed trees already have fixed leaves and retain their original scoring rules.
+
+Package-level `analyze_text`, `analyze` and `analyze_batch` reuse an engine per requested profile and policy. Configure resident engines at construction. `iter_corpus`, `stream_jsonl`, `make_hf_map_fn` and `results_to_dataframe` accept the same profile and policy when analyzing raw texts. An explicit engine takes precedence. Previously computed results are flattened without reanalysis.
+
+For the local WSJ benchmark, install the bench extra and provide a directory containing `act1_gold_ptb_150.jsonl` and `act2_clean_vs_wrapped_40.jsonl`.
+
+```bash
+python benchmarks/eval_v031_ptb_accuracy.py --data-dir /path/to/results --profiles fast:split fast:merge fast:ptb_native
+```
+
+The default comparison uses cached fast models. Add `--include-accurate` to compare both ELECTRA constituency packages with `ptb_native` held fixed. Add `--offline` to require cached ELECTRA weights. The table reports word-count MAE per length tier, the mean of six positive-gold MAPEs (MLT, MLC, C/T, DC/C, CP/T and CN/T), individual CN/T and DC/C MAPEs, CN/T Spearman correlation, median absolute percentage drift relative to positive clean values and batch runtime per PTB passage. Timing excludes initialization.
+
+Verified Apple Silicon MPS results (`N=150` unseen WSJ Sections 00–01 gold passages; `N=40` Clean vs. Markdown pairs):
+
+| Configuration | 50w / 180w / 450w `W_MAE` | 6-Index MAPE | `CN/T` MAPE | `DC/C` MAPE | `CN/T` `ρ` | Median MD Drift | Latency |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `fast:split` *(default)* | 1.22 / 4.44 / 12.48 | 6.34% | 7.34% | 4.59% | 0.9145 | 0.00% | 198 ms/doc |
+| `fast:merge` | 0.62 / 2.22 / 6.70 | 5.98% | 7.34% | 4.59% | 0.9145 | 0.00% | 169 ms/doc |
+| `fast:ptb_native` | 0.06 / 0.20 / 1.28 | 5.47% | 7.18% | 4.66% | 0.9166 | 0.00% | 168 ms/doc |
+| `accurate:merge` | 0.62 / 2.20 / 6.62 | 2.92% | 6.03% | 1.55% | 0.9284 | 0.00% | 762 ms/doc |
+| `accurate:ptb_native` | **0.06 / 0.26 / 1.28** | **2.57%** | 5.61% | **1.59%** | 0.9405 | **0.00%** | 661 ms/doc |
+| `accurate:ptb3-revised` | 0.06 / 0.26 / 1.28 | 3.76% | **5.26%** | 2.46% | **0.9517** | 0.00% | 580 ms/doc |
 
 ---
 
@@ -113,6 +154,8 @@ print(describe_measure("CN/T"))
 from flash_l2sca import FlashL2SCA
 
 sca = FlashL2SCA(
+    profile="fast",
+    hyphen_policy="auto",
     device=None,             # None -> mps -> cuda -> cpu
     batch_size=None,         # None -> 128 on cuda/mps, 64 on cpu
     model_dir=None,          # Optional local Stanza directory
@@ -279,7 +322,7 @@ flash-l2sca ./essays_dir/ --format csv --subcounts --progress -o l2sca_scores.cs
 flash-l2sca rollouts.jsonl --format jsonl --subcounts --sentences --progress -o annotated.jsonl
 ```
 
-Flags: `--text/-t`, `--output/-o`, `--format {json,csv,jsonl}`, `--device {mps,cuda,cpu}`, `--batch-size`, `--chunk-size`, `--subcounts`, `--spans`, `--sentences`, `--trees`, `--progress`, `--mode {classic,markdown,auto}`, `--primary-stratum {body,combined,body_or_list}`, `--md-diagnostics`.
+Flags: `--text/-t`, `--output/-o`, `--format {json,csv,jsonl}`, `--device {mps,cuda,cpu}`, `--batch-size`, `--chunk-size`, `--subcounts`, `--spans`, `--sentences`, `--trees`, `--progress`, `--profile {fast,accurate}`, `--hyphen-policy {auto,split,merge,ptb_native}`, `--mode {classic,markdown,auto}`, `--primary-stratum {body,combined,body_or_list}`, `--md-diagnostics`.
 
 ---
 

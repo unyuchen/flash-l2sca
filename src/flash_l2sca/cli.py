@@ -60,6 +60,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--trees", action="store_true", help="Include bracketed constituency trees in JSON/JSONL.")
     parser.add_argument("--progress", action="store_true", help="Display real-time visual progress bar on stderr.")
+    parser.add_argument("--profile", choices=("fast", "accurate"), default="fast")
+    parser.add_argument("--hyphen-policy", choices=("auto", "split", "merge", "ptb_native"), default="auto")
     parser.add_argument("--mode", choices=("classic", "markdown", "auto"), default="classic")
     parser.add_argument("--primary-stratum", choices=("body", "combined", "body_or_list"), default="body")
     parser.add_argument("--md-diagnostics", action="store_true", help="Append Markdown diagnostics to CSV")
@@ -123,7 +125,10 @@ def main(argv: list[str] | None = None) -> int:
         build_parser().print_help(sys.stderr)
         return 1
 
-    analyzer = FlashL2SCA(device=args.device, batch_size=args.batch_size, auto_download=True)
+    analyzer = FlashL2SCA(
+        device=args.device, batch_size=args.batch_size, auto_download=True,
+        profile=args.profile, hyphen_policy=args.hyphen_policy,
+    )
     result_stream = iter_corpus(
         _iter_records(args.text, files),
         engine=analyzer, mode=args.mode,

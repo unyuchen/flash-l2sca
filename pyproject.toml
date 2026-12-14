@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flash-l2sca"
-version = "0.3.0"
+version = "0.3.2"
 description = "Zero-Java, GPU/MPS-batched Python implementation of Lu (2010)'s L2 Syntactic Complexity Analyzer powered by Stanford Stanza."
 readme = "README.md"
 license = "MIT"
@@ -44,6 +44,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+accurate = ["transformers>=4.40.0", "peft>=0.10.0"]
 dev = [
     "pandas>=2.0.0",
     "pytest>=8.0.0",

@@ -12,7 +12,7 @@
 
 `flash-l2sca` is a clean-room **MIT-licensed** pure-Python toolkit that computes all **9 foundational structural counts**, **14 syntactic complexity indices**, **13 Tregex sub-rule diagnostics**, and **sentence-rhythm dispersion metrics** based on **Xiaofei Lu's (2010) L2 Syntactic Complexity Analyzer (L2SCA)**—without Java, `JPype`, subprocess spawning, or temporary disk files.
 
-Designed for **high-throughput corpus linguistics, LLM stylistic alignment, Best-of-N reranking, and RLHF / GRPO verifiable rewards**, `flash-l2sca` keeps a single neural constituency pipeline resident on the accelerator (~390 MB of model weights; **1.13 GB peak on CUDA** during 200-document batches) and processes **200 multi-sentence passages in 4.00 s on an NVIDIA L4, 4.61 s on an Apple M5 laptop, and 4.75 s on a free Colab Tesla T4 (184×–519× faster than per-document subprocess invocation)**.
+Designed for **high-throughput corpus linguistics, LLM stylistic alignment, Best-of-N reranking, and RLHF / GRPO verifiable rewards**, `flash-l2sca` in the default fast profile keeps a single neural constituency pipeline resident on the accelerator (~390 MB of model weights; **1.13 GB peak on CUDA** during 200-document batches) and processes **200 multi-sentence passages in 4.00 s on an NVIDIA L4, 4.61 s on an Apple M5 laptop, and 4.75 s on a free Colab Tesla T4 (184×–519× faster than per-document subprocess invocation)**.
 
 ![From 41 Minutes to 4 Seconds: 200-Document Parsing Throughput](https://raw.githubusercontent.com/unyuchen/flash-l2sca/main/benchmarks/results/fig1_ablation_speedup.png)
 
@@ -64,7 +64,30 @@ pip install -e ".[dev,bench,demo]"
 
 ## Quickstart
 
-### Markdown-aware analysis in v0.3.0
+### Parser profiles and hyphenated words in v0.3.2
+
+The default `profile="fast"` keeps the v0.3.0 CharLM models and tokenization. To count a compound such as *state-of-the-art* once while keeping the same parse tree, select `hyphen_policy="merge"`.
+
+```python
+from flash_l2sca import FlashL2SCA, analyze_text
+
+text = "The team signed a long-term contract."
+result = analyze_text(text, profile="fast", hyphen_policy="merge")
+print(result["counts"]["W"])  # 6
+
+# Optional ELECTRA-Large profile, after installing the accurate extra
+engine = FlashL2SCA(profile="accurate")
+print(engine.analyze_text(text).counts)
+```
+
+```bash
+pip install "flash-l2sca[accurate]"
+flash-l2sca --profile fast --hyphen-policy merge --text "The team signed a long-term contract."
+```
+
+With `hyphen_policy="auto"`, fast uses `split` and accurate uses `ptb_native`. The latter rejoins adjacent parts before parsing. Lu's word rule excludes leaves containing a hyphen, so *long-term* contributes **two** words under split, **one** under merge and **zero** under ptb_native when the tokenizer splits it. Choose the same policy for both sides of a comparison. On 150 unseen WSJ Penn Treebank passages (Sections 00–01; 50/180/450 words) on Apple Silicon MPS, `profile="accurate"` (`ptb3_electra-large` + `combined_electra-large`) reduces 6-index MAPE from **6.34% -> 2.57%** (`2.92%` under 1-word-per-hyphen `merge`), slashes `DC/C` MAPE from **4.59% -> 1.59%**, raises `CN/T` Spearman `ρ` from **0.9145 -> 0.9405**, and maintains **0.00%** median Markdown drift at `0.66 s/doc` (vs. `0.17–0.20 s/doc` for `fast`). See the [model and policy reference](docs/API_REFERENCE.md#14-parser-profiles-and-hyphen-policies).
+
+### Markdown-aware analysis
 
 Use `mode="markdown"` for formatted responses or `mode="auto"` for a mixed corpus. The default `classic` mode preserves the original raw-text pipeline.
 
@@ -288,7 +311,7 @@ See the full per-model syntactic breakdown and statistical report in [docs/alpac
 
 ## Automated Testing & Contributing
 
-`flash-l2sca` ships with **83 automated `pytest` tests**, including the Markdown acceptance suite. GitHub Actions runs the suite on Linux (Python 3.10–3.12), macOS, and Windows via GitHub Actions:
+`flash-l2sca` ships with **92 automated `pytest` tests**. The PTB accuracy test skips when the local benchmark data is absent. GitHub Actions runs the suite on Linux (Python 3.10–3.12), macOS and Windows.
 
 ```bash
 pip install -e ".[dev]"

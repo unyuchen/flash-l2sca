@@ -49,7 +49,7 @@ from .schema import (
 )
 from .tree_ops import RichNode, parse_bracketed_tree, wrap_stanza_tree
 
-__version__ = "0.3.0"
+__version__ = "0.3.2"
 
 if TYPE_CHECKING:
     from .alignment import (
@@ -72,7 +72,10 @@ if TYPE_CHECKING:
         stream_jsonl,
     )
     from .engine import (
+        PROFILE_SPECS,
         FlashL2SCA,
+        HyphenPolicy,
+        ParserProfile,
         analyze,
         analyze_batch,
         analyze_bracketed_trees,
@@ -110,6 +113,9 @@ _LAZY = {
     **dict.fromkeys(
         (
             "FlashL2SCA",
+            "HyphenPolicy",
+            "ParserProfile",
+            "PROFILE_SPECS",
             "analyze_bracketed_trees",
             "resolve_device",
             "analyze",
@@ -130,16 +136,22 @@ def __getattr__(name: str) -> Any:
     return value
 
 
+_DEFAULT_ANALYZERS: dict[tuple[str, str], FlashL2SCA] = {}
+# Retain the legacy injection point for callers supplying a preloaded default engine.
 _DEFAULT_ANALYZER: FlashL2SCA | None = None
 
 
-def _get_default_analyzer() -> FlashL2SCA:
-    global _DEFAULT_ANALYZER
-    if _DEFAULT_ANALYZER is None:
+def _get_default_analyzer(
+    profile: ParserProfile = "fast", hyphen_policy: HyphenPolicy = "auto"
+) -> FlashL2SCA:
+    key = (profile, hyphen_policy)
+    if key == ("fast", "auto") and _DEFAULT_ANALYZER is not None:
+        return _DEFAULT_ANALYZER
+    if key not in _DEFAULT_ANALYZERS:
         from .engine import FlashL2SCA
 
-        _DEFAULT_ANALYZER = FlashL2SCA(auto_download=True)
-    return _DEFAULT_ANALYZER
+        _DEFAULT_ANALYZERS[key] = FlashL2SCA(profile=profile, hyphen_policy=hyphen_policy)
+    return _DEFAULT_ANALYZERS[key]
 
 
 __all__ = [
@@ -162,6 +174,9 @@ __all__ = [
     "AnalysisMode",
     "AnalysisResult",
     "FlashL2SCA",
+    "HyphenPolicy",
+    "ParserProfile",
+    "PROFILE_SPECS",
     "InlinePolicy",
     "MarkdownAnalysisResult",
     "MarkdownConfig",

@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
-from collections.abc import Sequence
+import re
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, fields
 from hashlib import sha256
 from pathlib import Path
-from typing import Any, overload
+from typing import Any, Literal, overload
 
 import stanza
 import torch
-from stanza.models.common.doc import Document
+from stanza.models.common.doc import Document, Sentence, Word
 
 from .markdown import (
     ALL_SENTINELS,
@@ -29,6 +31,7 @@ from .rules_lu2010 import (
     count_tree_structures_with_placeholders,
     detokenize_leaves,
     extract_tree_subspans,
+    is_word_preterminal,
     rollup_counts,
     rollup_spans,
     unmask_surface_text,
@@ -39,7 +42,7 @@ from .schema import (
     compute_indices,
     compute_sentence_dispersion,
 )
-from .tree_ops import parse_bracketed_tree, wrap_stanza_tree
+from .tree_ops import RichNode, parse_bracketed_tree, wrap_stanza_tree
 
 
 def resolve_device(device: str | None = None) -> str:
@@ -61,17 +64,129 @@ DEFAULT_POS_BATCH_SIZE = 1000
 DEFAULT_CONSTITUENCY_BATCH_SIZE: dict[str, int] = {"mps": 128, "cuda": 128, "cpu": 64}
 
 
-def _has_cached_en_models(dir_path: str | Path | None) -> bool:
-    """Return True if English `tokenize`, `pos`, and `constituency` models already exist in `dir_path`."""
+ParserProfile = Literal["fast", "accurate"]
+HyphenPolicy = Literal["auto", "split", "merge", "ptb_native"]
+
+PROFILE_SPECS: dict[str, dict[str, Any]] = {
+    "fast": {
+        "tokenize": "combined_nocharlm",
+        "mwt": "combined",
+        "pos": "combined_charlm",
+        "constituency": "ptb3-revised_charlm",
+        "default_hyphen_policy": "split",
+        "default_batch_size": DEFAULT_CONSTITUENCY_BATCH_SIZE,
+        "default_pos_batch_size": DEFAULT_POS_BATCH_SIZE,
+    },
+    "accurate": {
+        "tokenize": "combined_nocharlm",
+        "mwt": "combined",
+        "pos": "combined_electra-large",
+        "constituency": "ptb3_electra-large",
+        "default_hyphen_policy": "ptb_native",
+        "default_batch_size": {"mps": 32, "cuda": 64, "cpu": 16},
+        "default_pos_batch_size": 500,
+    },
+}
+
+
+def _has_cached_en_models(
+    dir_path: str | Path | None,
+    *,
+    tokenize_package: str = "combined_nocharlm",
+    pos_package: str = "combined_charlm",
+    constituency_package: str = "ptb3-revised_charlm",
+) -> bool:
+    """Check actual weights, since different profiles share a cache directory."""
     if dir_path is None:
         return False
     base = Path(dir_path)
     return (
         (base / "resources.json").is_file()
-        and (base / "en" / "tokenize").is_dir()
-        and (base / "en" / "pos").is_dir()
-        and (base / "en" / "constituency").is_dir()
+        and (base / "en" / "tokenize" / f"{tokenize_package}.pt").is_file()
+        and (base / "en" / "pos" / f"{pos_package}.pt").is_file()
+        and (base / "en" / "constituency" / f"{constituency_package}.pt").is_file()
     )
+
+
+_HYPHEN_PART_RE = re.compile(r"^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$")
+
+
+def _is_intraword_hyphen_triple(left: Word, mid: Word, right: Word) -> bool:
+    return (
+        mid.text == "-"
+        and left.start_char is not None
+        and left.end_char is not None
+        and mid.end_char is not None
+        and right.end_char is not None
+        and left.end_char == mid.start_char
+        and mid.end_char == right.start_char
+        and left.text not in ALL_SENTINELS
+        and right.text not in ALL_SENTINELS
+        and _HYPHEN_PART_RE.fullmatch(left.text) is not None
+        and _HYPHEN_PART_RE.fullmatch(right.text) is not None
+    )
+
+
+def _hyphen_chains(words: Sequence[Word]) -> Iterator[tuple[int, int]]:
+    """Yield inclusive word-index bounds of maximal contiguous chains."""
+    i = 0
+    while i + 2 < len(words):
+        start = i
+        while i + 2 < len(words) and _is_intraword_hyphen_triple(words[i], words[i+1], words[i+2]):
+            i += 2
+        if i > start:
+            yield start, i
+        i += 1
+
+
+def _remerge_intraword_hyphens(doc: Document) -> Document:
+    """Rebuild only affected sentences, preserving offsets and expanded MWT words."""
+    changed = {}
+    for index, sentence in enumerate(doc.sentences):
+        words = sentence.words
+        chains = dict(_hyphen_chains(words))
+        if not chains:
+            continue
+        tokens = []
+        i = 0
+        while i < len(words):
+            end = chains.get(i, i)
+            tokens.append({
+                "id": len(tokens) + 1,
+                "text": "".join(w.text for w in words[i:end+1]),
+                "start_char": words[i].start_char,
+                "end_char": words[end].end_char,
+            })
+            i = end + 1
+        changed[index] = tokens
+    if not changed:
+        return doc
+    rebuilt = Document(list(changed.values()), text=doc.text)
+    sentences = list(doc.sentences)
+    for index, sentence in zip(changed, rebuilt.sentences, strict=True):
+        sentence.index = index
+        sentence.sent_id = sentences[index].sent_id
+        sentence.text = sentences[index].text
+        sentences[index] = sentence
+    rebuilt.sentences = sentences
+    rebuilt.num_tokens = sum(len(s.tokens) for s in sentences)
+    rebuilt.num_words = sum(len(s.words) for s in sentences)
+    return rebuilt
+
+
+def _count_intraword_hyphen_excess(sent: Sentence, root: RichNode) -> int:
+    """Deduct only parts counted by Lu's original preterminal predicate."""
+    chains = list(_hyphen_chains(sent.words))
+    if not chains:
+        return 0
+    preterms = [node for node in root.iter_preorder() if node.is_preterminal]
+    if len(preterms) != len(sent.words):
+        raise ValueError("Constituency leaves do not align with the tokenized sentence")
+    excess = 0
+    for start, end in chains:
+        counted = sum(is_word_preterminal(preterms[i]) for i in range(start, end+1, 2))
+        excess += max(0, counted - 1)
+    return excess
 
 
 def _stanza_default_model_dir() -> Path | None:
@@ -280,6 +395,7 @@ def _parse_atoms(
     pairs: list[tuple[int, Any]],
     cfg: MarkdownConfig | None,
     *,
+    hyphen_policy: HyphenPolicy,
     sentence_ct_floor: bool,
     include_subcounts: bool,
     include_trees: bool,
@@ -297,6 +413,8 @@ def _parse_atoms(
         sub, hits = count_tree_structures_with_placeholders(
             root, ALL_SENTINELS if cfg else None, count_in_w=not cfg or cfg.count_placeholders_in_W
         )
+        if hyphen_policy == "merge":
+            sub["W"] = max(0, sub["W"] - _count_intraword_hyphen_excess(sent, root))
         if cfg and not cfg.count_placeholders_in_W and not sub["W"]:
             continue
         fragment = sub["C1"] == 0
@@ -455,28 +573,65 @@ class FlashL2SCA:
         auto_download: bool = True,
         max_chunk_sentences: int = 512,
         pos_batch_size: int | None = None,
+        *,
+        profile: ParserProfile = "fast",
+        hyphen_policy: HyphenPolicy = "auto",
+        pos_package: str | None = None,
+        constituency_package: str | None = None,
     ) -> None:
         """Create a resident pipeline.
 
         Args:
             batch_size: Constituency-parser batch size in sentences. `None` picks a per-device default.
-            pos_batch_size: POS-tagger batch size in sentences. `None` uses `DEFAULT_POS_BATCH_SIZE`.
+            pos_batch_size: POS-tagger batch size. Defaults to the selected profile's value.
+            profile: Use the original CharLM models or optional ELECTRA-Large models.
+            hyphen_policy: Split as before, merge counts only, or merge tokens before parsing.
+            pos_package: Override the Stanza POS model.
+            constituency_package: Override the Stanza constituency model.
             auto_download: Automatically download English Stanza models on first run if not cached locally.
                 Pass `False` on air-gapped compute nodes to strictly forbid network requests.
         """
+        if profile not in PROFILE_SPECS:
+            raise ValueError(f"Unknown profile: {profile!r}. Expected 'fast' or 'accurate'.")
+        if hyphen_policy not in ("auto", "split", "merge", "ptb_native"):
+            raise ValueError(f"Unknown hyphen_policy: {hyphen_policy!r}. Expected auto, split, merge or ptb_native.")
+        spec = PROFILE_SPECS[profile]
+        self.profile = profile
+        self.hyphen_policy = spec["default_hyphen_policy"] if hyphen_policy == "auto" else hyphen_policy
+        self.pos_package = pos_package or spec["pos"]
+        self.constituency_package = constituency_package or spec["constituency"]
+        uses_transformer = any(
+            name in package.lower() for package in (self.pos_package, self.constituency_package)
+            for name in ("electra", "roberta", "bert")
+        )
+        if profile == "accurate" or uses_transformer:
+            missing_deps = [pkg for pkg in ("transformers", "peft") if importlib.util.find_spec(pkg) is None]
+            if missing_deps:
+                deps_str = ", ".join(repr(pkg) for pkg in missing_deps)
+                raise ImportError(
+                    f'FlashL2SCA(profile="accurate") requires optional package(s) {deps_str} '
+                    '(for Stanza ELECTRA-Large LoRA models). Install with: pip install "flash-l2sca[accurate]"'
+                )
+
         os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
         self.device = resolve_device(device)
         if batch_size is None:
-            batch_size = DEFAULT_CONSTITUENCY_BATCH_SIZE.get(self.device, 64)
+            batch_size = spec["default_batch_size"].get(self.device, 32)
         if pos_batch_size is None:
-            pos_batch_size = DEFAULT_POS_BATCH_SIZE
+            pos_batch_size = spec["default_pos_batch_size"]
         self.batch_size = batch_size
         self.pos_batch_size = pos_batch_size
         self.max_chunk_sentences = max(batch_size, max_chunk_sentences)
         self.auto_download = auto_download
         self.model_dir = resolve_model_dir(model_dir)
 
+        self._tokenizer_packages = {"tokenize": spec["tokenize"], "mwt": spec["mwt"]}
         pipeline_kwargs: dict[str, Any] = {
+            "package": {
+                **self._tokenizer_packages,
+                "pos": self.pos_package,
+                "constituency": self.constituency_package,
+            },
             "lang": "en",
             "processors": "tokenize,mwt,pos,constituency",
             "device": self.device,
@@ -487,18 +642,24 @@ class FlashL2SCA:
         if self.model_dir is not None:
             pipeline_kwargs["dir"] = self.model_dir
         # Skip unnecessary GitHub `resources.json` HTTP checks whenever models are already cached locally
-        if not auto_download or _has_cached_en_models(self.model_dir):
+        if not auto_download or self._models_cached(self.model_dir):
             pipeline_kwargs["download_method"] = None
 
         self.pipeline = stanza.Pipeline(**pipeline_kwargs)
         if self.model_dir is None:
             pipeline_dir = getattr(self.pipeline, "dir", None)
-            if pipeline_dir and _has_cached_en_models(pipeline_dir):
+            if pipeline_dir and self._models_cached(pipeline_dir):
                 self.model_dir = str(Path(pipeline_dir).expanduser().resolve())
             else:
                 self.model_dir = resolve_model_dir(None)
         self._cpu_tok_pipeline: stanza.Pipeline | None = None
         self._no_ssplit_tokenizer: stanza.Pipeline | None = None
+
+    def _models_cached(self, directory: str | Path | None) -> bool:
+        return _has_cached_en_models(
+            directory, tokenize_package=self._tokenizer_packages["tokenize"],
+            pos_package=self.pos_package, constituency_package=self.constituency_package,
+        )
 
     def set_batch_sizes(self, batch_size: int | None = None, pos_batch_size: int | None = None) -> None:
         """Change batch sizes on the already-loaded models (used by benchmark sweeps)."""
@@ -516,12 +677,13 @@ class FlashL2SCA:
             kwargs: dict[str, Any] = {
                 "lang": "en",
                 "processors": "tokenize,mwt",
+                "package": self._tokenizer_packages,
                 "device": "cpu",
                 "verbose": False,
             }
             if self.model_dir is not None:
                 kwargs["dir"] = self.model_dir
-            if not self.auto_download or _has_cached_en_models(self.model_dir):
+            if not self.auto_download or self._models_cached(self.model_dir):
                 kwargs["download_method"] = None
             self._cpu_tok_pipeline = stanza.Pipeline(**kwargs)
         return self._cpu_tok_pipeline
@@ -532,13 +694,14 @@ class FlashL2SCA:
             kwargs: dict[str, Any] = {
                 "lang": "en",
                 "processors": "tokenize,mwt",
+                "package": self._tokenizer_packages,
                 "tokenize_no_ssplit": True,
                 "device": "cpu",
                 "verbose": False,
             }
             if self.model_dir is not None:
                 kwargs["dir"] = self.model_dir
-            if not self.auto_download or _has_cached_en_models(self.model_dir):
+            if not self.auto_download or self._models_cached(self.model_dir):
                 kwargs["download_method"] = None
             self._no_ssplit_tokenizer = stanza.Pipeline(**kwargs)
         return self._no_ssplit_tokenizer
@@ -590,6 +753,8 @@ class FlashL2SCA:
         for doc_idx, doc in enumerate(tok_docs):
             if doc is None or not doc.sentences:
                 continue
+            if self.hyphen_policy == "ptb_native":
+                doc = _remerge_intraword_hyphens(doc)
             for sent_idx, sent in enumerate(doc.sentences):
                 if sent.words:
                     flat.append((doc_idx, sent_idx, sent))
@@ -615,7 +780,8 @@ class FlashL2SCA:
         if atom_configs is not None:
             return [
                 _parse_atoms(
-                    pairs, cfg, sentence_ct_floor=sentence_ct_floor, include_subcounts=include_subcounts,
+                    pairs, cfg, hyphen_policy=self.hyphen_policy,
+                    sentence_ct_floor=sentence_ct_floor, include_subcounts=include_subcounts,
                     include_trees=include_trees, include_spans=include_spans, include_sentences=include_sentences,
                 )
                 for pairs, cfg in zip(parsed_by_doc, atom_configs, strict=True)
@@ -643,6 +809,8 @@ class FlashL2SCA:
                     continue
                 rich_root = wrap_stanza_tree(sent.constituency)
                 sub = count_tree_structures(rich_root)
+                if self.hyphen_policy == "merge":
+                    sub["W"] = max(0, sub["W"] - _count_intraword_hyphen_excess(sent, rich_root))
                 if sentence_ct_floor:
                     if sub["C1"] + sub["C2"] < 1:
                         sub["C1"] = 1 - sub["C2"]
@@ -893,6 +1061,8 @@ class FlashL2SCA:
 def analyze_text(
     text: str,
     *,
+    profile: ParserProfile = "fast",
+    hyphen_policy: HyphenPolicy = "auto",
     mode: AnalysisMode = "classic",
     md_config: MarkdownConfig | None = None,
     include_subcounts: bool = False,
@@ -904,7 +1074,7 @@ def analyze_text(
     from . import _get_default_analyzer
 
     return (
-        _get_default_analyzer()
+        _get_default_analyzer(profile, hyphen_policy)
         .analyze_text(
             text,
             mode=mode,
@@ -921,6 +1091,8 @@ def analyze_text(
 def analyze_batch(
     texts: list[str],
     *,
+    profile: ParserProfile = "fast",
+    hyphen_policy: HyphenPolicy = "auto",
     mode: AnalysisMode = "classic",
     md_config: MarkdownConfig | None = None,
     include_subcounts: bool = False,
@@ -933,7 +1105,7 @@ def analyze_batch(
 
     return [
         r.to_dict()
-        for r in _get_default_analyzer().analyze_batch(
+        for r in _get_default_analyzer(profile, hyphen_policy).analyze_batch(
             texts,
             mode=mode,
             md_config=md_config,

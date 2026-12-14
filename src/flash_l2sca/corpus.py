@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Sequence, TextIO
 
-from .engine import FlashL2SCA
+from .engine import FlashL2SCA, HyphenPolicy, ParserProfile
 from .markdown import AnalysisMode, MarkdownConfig
 from .rules_lu2010 import SUBCOUNT_KEYS
 from .schema import (
@@ -84,6 +84,8 @@ def iter_corpus(
     items: Iterable[str | tuple[str, str] | dict[str, Any]],
     *,
     engine: FlashL2SCA | None = None,
+    profile: ParserProfile = "fast",
+    hyphen_policy: HyphenPolicy = "auto",
     mode: AnalysisMode = "classic",
     md_config: MarkdownConfig | None = None,
     device: str | None = None,
@@ -107,7 +109,9 @@ def iter_corpus(
     if total is None and isinstance(items, Sequence):
         total = len(items)
 
-    analyzer = engine or FlashL2SCA(device=device, batch_size=batch_size, auto_download=True)
+    analyzer = engine or FlashL2SCA(
+        device=device, batch_size=batch_size, profile=profile, hyphen_policy=hyphen_policy,
+    )
     stream = progress_stream or sys.stderr
     t0 = time.perf_counter()
     completed = 0
@@ -160,6 +164,8 @@ def stream_jsonl(
     output_path: str | Path,
     *,
     engine: FlashL2SCA | None = None,
+    profile: ParserProfile = "fast",
+    hyphen_policy: HyphenPolicy = "auto",
     mode: AnalysisMode = "classic",
     md_config: MarkdownConfig | None = None,
     text_key: str = "text",
@@ -220,6 +226,7 @@ def stream_jsonl(
         for doc_id, res in iter_corpus(
             _record_gen(),
             engine=engine,
+            profile=profile, hyphen_policy=hyphen_policy,
             chunk_size=chunk_size,
             total=total_remaining,
             mode=mode, md_config=md_config,
@@ -302,15 +309,30 @@ def results_to_records(
 
 
 def results_to_dataframe(
-    results: Sequence[AnalysisResult | tuple[str, AnalysisResult]],
+    results: Sequence[AnalysisResult | tuple[str, AnalysisResult]] | Sequence[str],
     *,
+    engine: FlashL2SCA | None = None,
+    profile: ParserProfile = "fast",
+    hyphen_policy: HyphenPolicy = "auto",
+    mode: AnalysisMode = "classic",
+    md_config: MarkdownConfig | None = None,
     doc_ids: Sequence[str] | None = None,
     include_subcounts: bool = False,
     include_dispersion: bool = False,
     include_markdown_diagnostics: bool = False,
     backend: str = "pandas",
 ) -> Any:
-    """Convert `AnalysisResult` objects into a `pandas.DataFrame` or `polars.DataFrame`."""
+    """Flatten results or analyze a sequence of raw texts with the selected engine."""
+    if len(results) and isinstance(results[0], str):
+        if not all(isinstance(item, str) for item in results):
+            raise TypeError("Pass either raw texts or analysis results, not both.")
+        results = [
+            result for _, result in iter_corpus(
+                results, engine=engine, profile=profile, hyphen_policy=hyphen_policy,
+                mode=mode, md_config=md_config, include_subcounts=include_subcounts,
+                include_sentences=include_dispersion,
+            )
+        ]
     rows = results_to_records(
         results,
         doc_ids=doc_ids,
@@ -342,6 +364,8 @@ def results_to_dataframe(
 def make_hf_map_fn(
     *,
     engine: FlashL2SCA | None = None,
+    profile: ParserProfile = "fast",
+    hyphen_policy: HyphenPolicy = "auto",
     mode: AnalysisMode = "classic",
     md_config: MarkdownConfig | None = None,
     device: str | None = None,
@@ -352,7 +376,7 @@ def make_hf_map_fn(
     include_markdown_diagnostics: bool = False,
 ) -> Callable[[dict[str, list[Any]]], dict[str, list[Any]]]:
     """Create a batched transform function for HuggingFace `datasets.Dataset.map(..., batched=True)`."""
-    analyzer = engine or FlashL2SCA(device=device, auto_download=True)
+    analyzer = engine or FlashL2SCA(device=device, profile=profile, hyphen_policy=hyphen_policy)
 
     def _map_batch(batch: dict[str, list[Any]]) -> dict[str, list[Any]]:
         texts = [str(t) if t is not None else "" for t in batch[text_column]]
